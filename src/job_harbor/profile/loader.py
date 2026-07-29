@@ -152,6 +152,16 @@ def _extract_sections(text: str, section_name: str) -> list[str]:
     return items
 
 
+def _calc_seniority_level(experience_years: float) -> str:
+    if experience_years < 2:
+        return "junior"
+    if experience_years < 5:
+        return "mid"
+    if experience_years < 8:
+        return "senior"
+    return "lead"
+
+
 def load_profile(cv_rel_path: Optional[str] = None) -> Profile:
     repo_path = _find_repo_path()
     if not repo_path:
@@ -162,10 +172,11 @@ def load_profile(cv_rel_path: Optional[str] = None) -> Profile:
                     "Cucumber", "Jenkins", "Git", "AWS", "Postman", "MySQL",
                     "Playwright", "CI/CD", "TypeScript", "Java", "React"],
             experience_years=1.5,
+            seniority_level=_calc_seniority_level(1.5),
             education="Ingeniero Civil Informático — PUCV (2025)",
             projects=["KineViz", "FireGuard", "MCP Server"],
             preferred_roles=["QA Automation", "Full Stack", "Backend"],
-        locations=["Valparaíso", "Viña del Mar", "Reñaca", "Santiago", "Remoto Chile", "Remoto Mundial"],
+            locations=["Valparaíso", "Viña del Mar", "Reñaca", "Santiago", "Remoto Chile", "Remoto Mundial"],
             languages=["Spanish", "English C2"],
         )
 
@@ -223,6 +234,7 @@ def load_profile(cv_rel_path: Optional[str] = None) -> Profile:
         title=title,
         skills=skills,
         experience_years=experience_years,
+        seniority_level=_calc_seniority_level(experience_years),
         education=education,
         projects=projects[:6],
         preferred_roles=["QA Automation", "Full Stack", "Backend"],

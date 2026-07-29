@@ -50,12 +50,13 @@ class LLMMatcher:
         role = self._detect_role(job.title)
         raw = self.profile.resume_variants.get(role, self.profile.raw_text)
         raw = raw[:3000] if raw else ""
+        exp_years = self.profile.experience_years
         return f"""Eres un reclutador experto evaluando qué tan bien calza una oferta con un perfil.
 
 ## Perfil estructurado del candidato
 - Rol: {self.profile.title}
 - Skills: {', '.join(self.profile.skills)}
-- Años de experiencia: {self.profile.experience_years}
+- Años de experiencia: {exp_years}
 - Educación: {self.profile.education}
 - Ubicaciones preferidas: {', '.join(self.profile.locations)}
 - Roles preferidos: {', '.join(self.profile.preferred_roles)}
@@ -70,10 +71,38 @@ class LLMMatcher:
 - Remoto: {job.remote}
 - Descripción: {job.description[:2000]}
 
-## Instrucciones
-- El candidato tiene {self.profile.experience_years} años de experiencia profesional. Penaliza fuertemente ofertas que requieran mucha más experiencia (Senior, Staff, Principal, Lead, 5+ años requeridos).
-- Penaliza ofertas cuya ubicación geográfica no sea accesible desde Chile (ej: requiere estar en USA, Europa, UK, o tener permiso de trabajo en otro país).
-- El candidato busca trabajo remoto mundial o presencial en Chile. Valora positivamente ofertas remotas sin restricción geográfica.
+## Reglas de scoring (OBEDECÉ ESTAS REGLAS AL PIE DE LA LETRA)
+
+### Penalización por experiencia requerida vs. experiencia real:
+
+1. Si la oferta requiere más experiencia de la que tiene el candidato:
+   - Gap de 1 año o menos: restar 5 puntos
+   - Gap de 2 a 3 años: restar 15 puntos
+   - Gap de 4 a 6 años: restar 30 puntos
+   - Gap de 7+ años: restar 45 puntos
+
+2. Si la oferta requiere 3x o más de la experiencia del candidato (ej: requiere 6+ años y el candidato tiene 1.5):
+   - PUNTUACIÓN MÁXIMA = 45, no importa cuántas skills coincidan
+
+3. Si la oferta requiere 2x o más de la experiencia del candidato:
+   - PUNTUACIÓN MÁXIMA = 55, no importa cuántas skills coincidan
+
+4. Detecta seniority explícita en la descripción de la oferta (Senior, Staff, Lead, Principal, Architect, Head, Chief, Director, VP) y aplica penalización adicional de -15 puntos.
+
+### Penalización por ubicación:
+- Oferta presencial fuera de Chile: -20 puntos
+- Oferta híbrida en Chile: -5 puntos
+- Oferta remota sin restricción geográfica (Remoto Mundial): +10 puntos
+- Oferta remota restringida a otro país: -15 puntos
+
+### Otros factores:
+- Skills del candidato presentes en la oferta: +3 puntos por cada skill (máx 30 puntos acumulables)
+- Skills faltantes críticos: -5 puntos cada uno
+
+## Instrucciones adicionales
+- El candidato tiene {exp_years} años de experiencia profesional. NO ignores la brecha de experiencia.
+- El candidato busca trabajo remoto mundial o presencial en Chile. NO califiques como alta una oferta presencial fuera de Chile solo porque las skills coinciden.
+- Si la oferta es "Full Stack Engineer" pero el candidato es junior (1.5 años), trata el requisito de experiencia como el factor dominante.
 
 Devuelve SOLO un JSON válido en este formato (sin markdown, sin explicación adicional):
 {{

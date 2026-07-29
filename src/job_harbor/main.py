@@ -4,6 +4,7 @@ import datetime
 import os
 import sys
 import argparse
+import re
 import yaml
 from pathlib import Path
 from typing import Optional
@@ -23,6 +24,8 @@ console = Console()
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config.yaml"
 DOTENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
+
+EXP_RE = re.compile(r"(\d+)\+?\s*(?:year|yr|año)s?\s*(?:of\s+)?(?:exp|experience)?", re.IGNORECASE)
 
 
 def _load_dotenv():
@@ -60,6 +63,41 @@ def _save_default_config():
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         yaml.dump(defaults, f, allow_unicode=True, sort_keys=False)
     console.print(f"[dim]Config created at {CONFIG_PATH}[/dim]")
+
+
+def _apply_hard_filters(profile: Profile, config: dict):
+    hard_filters = config.get("preferences", {}).get("hard_filters", {})
+    if not hard_filters:
+        return
+
+    max_ratio = hard_filters.get("max_experience_ratio", 2.5)
+    cap_score = hard_filters.get("max_score_after_filter", 45)
+
+    all_jobs = db.get_all_jobs()
+    for job_row in all_jobs:
+        job = Job(
+            title=job_row["title"],
+            company=job_row["company"],
+            location=job_row["location"],
+            url=job_row["url"],
+            description=job_row["description"] or "",
+            source=job_row["source"] or "",
+            salary_range=job_row["salary_range"],
+            posted_date=job_row["posted_date"],
+        )
+        job_text = f"{job.title} {job.company} {job.description}".lower()
+        exp_match = EXP_RE.search(job_text)
+        required_years = int(exp_match.group(1)) if exp_match else 0
+        if required_years == 0:
+            continue
+        ratio = required_years / max(0.1, profile.experience_years)
+        if ratio >= max_ratio:
+            current_score = job_row.get("match_score", 0)
+            if current_score > cap_score:
+                new_score = cap_score
+                reason = job_row.get("match_reason", "") or ""
+                filter_note = f" | [FILTRO] Exp {required_years}/{profile.experience_years}y (ratio {ratio:.1f}x): score cap {cap_score}%"
+                db.update_job_score(job_row["url"], new_score, reason + filter_note)
 
 
 def cmd_run(llm: Optional[str] = None):
@@ -149,6 +187,7 @@ def cmd_run(llm: Optional[str] = None):
         except Exception as e:
             console.print(f"  [red]LLM matcher error: {e}[/red]")
 
+    _apply_hard_filters(profile, config)
     db.log_run(len(all_jobs), new_jobs, llm_used=bool(llm))
 
     matched = db.get_matched_jobs(min_score=config["preferences"]["min_match_score"])

@@ -12,3 +12,10 @@ preferences:
   - Backend
   - Python
   - Rails
+  hard_filters:
+    max_experience_ratio: 2.5
+    seniority_levels:
+    - junior
+    - mid
+    avoid_presencial_if_remote_preferred: true
+    prefer_remote: true

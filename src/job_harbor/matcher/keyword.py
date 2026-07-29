@@ -22,6 +22,19 @@ SENIOR_PATTERNS = [
     (re.compile(r"\bexpert\b", re.IGNORECASE), 20),
 ]
 
+EXP_RE = re.compile(r"(\d+)\+?\s*(?:year|yr|año)s?\s*(?:of\s+)?(?:exp|experience)?", re.IGNORECASE)
+
+EXP_REQUIREMENT_RE = re.compile(
+    r"(?:requiere|requires?|necesita|busca|senior|staff|lead|princip"
+    r"\s+?(?:des|titular|te)?|5\+?\s*(?:años?|years?))\b",
+    re.IGNORECASE,
+)
+
+PROFILE_SENIORITY_RE = re.compile(
+    r"\b(junior|jr\.?|trainee|entry|graduate|associate|inicial|junior)\b",
+    re.IGNORECASE,
+)
+
 JUNIOR_RE = re.compile(r"\b(?:junior|jr\.?|trainee|entry|graduate|associate)\b", re.IGNORECASE)
 
 EXP_RE = re.compile(r"(\d+)\+?\s*(?:year|yr|año)s?\s*(?:of\s+)?(?:exp|experience)?", re.IGNORECASE)
@@ -195,6 +208,9 @@ class KeywordMatcher:
     def match(self, job: Job) -> tuple[float, str, list[str], list[str]]:
         job_text = f"{job.title} {job.company} {job.description}".lower()
         reqs_text = (job.requirements or "").lower()
+        is_remote_job = job.remote or bool(
+            re.search(r"\b(?:remote|remoto|worldwide|anywhere)\b", (job.location or "").lower())
+        )
 
         skills_found = []
         skills_missing = []
@@ -221,25 +237,80 @@ class KeywordMatcher:
 
         seniority_penalty = 0
         has_senior_title = False
+        has_exp_gap = False
+        has_exp_ratio = False
+        has_desc_seniority = False
+        has_presencial_penalty = False
+
         for ptn, penalty in SENIOR_PATTERNS:
             if ptn.search(title_lower):
                 seniority_penalty = penalty
                 has_senior_title = True
                 break
 
-        # Experience requirement in description
+        # Experience requirement in description (title + description + requirements)
+        seniority_in_desc = bool(EXP_REQUIREMENT_RE.search(job_text))
+
         exp_gap_penalty = 0
+        exp_ratio_penalty = 0
         exp_match = EXP_RE.search(job_text)
         required_years = int(exp_match.group(1)) if exp_match else 0
         if required_years > 0:
             gap = required_years - self.profile.experience_years
             if gap > 0:
-                exp_gap_penalty = min(15, round(gap * 3))
+                has_exp_gap = True
+                if gap <= 1:
+                    exp_gap_penalty = 3
+                elif gap <= 2:
+                    exp_gap_penalty = 6
+                elif gap <= 3:
+                    exp_gap_penalty = 12
+                elif gap <= 5:
+                    exp_gap_penalty = 18
+                else:
+                    exp_gap_penalty = 25
                 seniority_penalty += exp_gap_penalty
 
-        # Junior bonus
+            ratio = required_years / max(0.1, self.profile.experience_years)
+            if ratio >= 3:
+                has_exp_ratio = True
+                exp_ratio_penalty = 20
+                seniority_penalty += exp_ratio_penalty
+            elif ratio >= 2:
+                has_exp_ratio = True
+                exp_ratio_penalty = 10
+                seniority_penalty += exp_ratio_penalty
+
+        # Description-level seniority detection (not just title)
+        desc_seniority_penalty = 0
+        if seniority_in_desc:
+            for ptn, penalty in SENIOR_PATTERNS:
+                if ptn.search(job_text):
+                    desc_seniority_penalty = max(desc_seniority_penalty, penalty // 2)
+                    break
+            if required_years >= 5 and self.profile.experience_years <= 2:
+                desc_seniority_penalty = max(desc_seniority_penalty, 10)
+                has_desc_seniority = True
+        seniority_penalty += desc_seniority_penalty
+
+        # Junior bonus (only if title is genuinely junior)
         if JUNIOR_RE.search(title_lower):
             seniority_penalty -= 5
+
+        # Presencial penalty when profile prefers remote
+        presencial_penalty = 0
+        if not is_remote_job:
+            has_remote_pref = any(
+                r.lower() in [l.lower() for l in self.profile.locations]
+                for r in ["remoto mundial", "remoto chile", "remoto"]
+            )
+            if has_remote_pref and required_years >= 3:
+                presencial_penalty = 5
+                has_presencial_penalty = True
+            elif has_remote_pref:
+                presencial_penalty = 2
+                has_presencial_penalty = True
+        seniority_penalty += presencial_penalty
 
         # --- Location tier ---
         location_score, location_tag = self._calc_location_tier(job)
@@ -286,8 +357,14 @@ class KeywordMatcher:
             reason_parts.append("Rol coincide")
         if has_senior_title:
             reason_parts.append(f"+Senior({seniority_penalty})")
-        if exp_gap_penalty > 0:
-            reason_parts.append(f"+{required_years}a exp")
+        if has_exp_gap:
+            reason_parts.append(f"+{required_years}a exp(-{exp_gap_penalty})")
+        if has_exp_ratio:
+            reason_parts.append(f"Exp ratio {required_years}/{self.profile.experience_years}y(-{exp_ratio_penalty})")
+        if has_desc_seniority:
+            reason_parts.append("+Senior en desc")
+        if has_presencial_penalty:
+            reason_parts.append(f"+Presencial(-{presencial_penalty})")
         if JUNIOR_RE.search(title_lower):
             reason_parts.append("-Junior")
         if salary_bonus:
