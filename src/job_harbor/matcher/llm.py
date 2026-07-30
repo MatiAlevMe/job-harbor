@@ -95,6 +95,12 @@ class LLMMatcher:
 - Oferta remota sin restricción geográfica (Remoto Mundial): +10 puntos
 - Oferta remota restringida a otro país: -15 puntos
 
+### Penalización por stack principal de la oferta:
+1. Identifica las tecnologías principales de la oferta a partir del título y la descripción (lenguajes de programación, frameworks, bases de datos, herramientas core). No incluyas metodologías ni conceptos genéricos (Scrum, Agile, Git, CI/CD, Postman, Office 365).
+2. Por cada tecnología principal de la oferta que NO esté en las skills del candidato, aplica una penalización de -15 puntos. Las skills del candidato son: {', '.join(self.profile.skills)}.
+3. Si el título del cargo incluye explícitamente tecnologías (ej: "Angular", "Node.js", "React", "Vue.js", "Python", "Ruby on Rails", "Java", "Go", "PHP", "C#", ".NET") y esa tecnología específica NO está en las skills del candidato, penaliza -25 puntos adicionales (stack mismatch grave).
+4. Una oferta cuyo stack principal no coincide con el del candidato NO puede tener score superior a 50, incluso si las skills genéricas (JavaScript, SQL, Git, etc.) coinciden.
+
 ### Otros factores:
 - Skills del candidato presentes en la oferta: +3 puntos por cada skill (máx 30 puntos acumulables)
 - Skills faltantes críticos: -5 puntos cada uno
