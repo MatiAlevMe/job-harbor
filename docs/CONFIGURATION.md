@@ -52,6 +52,8 @@ cp .env.example .env
 | `GEMINI_API_KEY` | No* | API key for Gemini LLM matcher ([get one free](https://aistudio.google.com/apikey)) |
 | `GEMINI_MODEL` | No | Gemini model name (default: `gemini-2.5-flash`) |
 | `GUIA_LABORAL_PATH` | No | Path to `guia-laboral` repo (default: `../guia-laboral`) |
+| `JOB_HARBOR_REQUIRE_PROFILE` | No | `1` makes a missing profile fail instead of using the fallback |
+| `JOB_HARBOR_EXPERIENCE_YEARS` | No | Declared years of experience for seniority and gap rules (default: `1.5`) |
 | `OLLAMA_BASE_URL` | No | Ollama endpoint (default: `http://localhost:11434`) |
 | `OLLAMA_MODEL` | No | Ollama model name (default: `phi4-mini`) |
 
@@ -59,13 +61,26 @@ cp .env.example .env
 
 ## How the profile (CV) is loaded
 
-The tool reads your CV from the `guia-laboral` repo to extract your skills, experience, and preferences.
+The tool reads the profile from the `guia-laboral` repo. The source files are:
 
-**Local mode:** It looks for `../guia-laboral/cv/cv-es.adoc` (sibling directory). If both repos are inside `E:\repos\`, the relative path `../guia-laboral` resolves correctly. If the repo is elsewhere, set `GUIA_LABORAL_PATH` in `.env`.
+- `cv/cv-es.adoc` for structured fields, skills and projects;
+- `resume/resume-es.adoc` for the curated resume and the LLM context.
 
-**GitHub Actions:** The workflow checks out `MatiAlevMe/guia-laboral` as a sibling directory. The repo must be **public** (recommended) or you must create a `GH_PAT` secret with repo access.
+The PDF files in `dist/`, the cover letters and the reference sheets are **not** input for the
+matcher. The profile does not use target roles or role-specific resume variants.
 
-**Fallback:** If no `guia-laboral` repo is found, a default profile is used with all your known skills.
+**Local mode:** It looks for `../guia-laboral` (sibling directory). If the repo is elsewhere, set
+`GUIA_LABORAL_PATH` in `.env`. When `GUIA_LABORAL_PATH` is set, the loader uses that path and does not
+silently search another checkout.
+
+**GitHub Actions:** The workflow checks out `MatiAlevMe/guia-laboral` as a sibling directory. If the
+profile repo is private, add a `GH_PAT` secret with read access to it.
+
+**Required mode:** Set `JOB_HARBOR_REQUIRE_PROFILE=1` to fail when the repository or a source file is
+missing. The private runner enables this mode and sets `JOB_HARBOR_EXPERIENCE_YEARS` explicitly.
+
+**Fallback:** Without required mode, if no `guia-laboral` repo is found, a minimal default profile is
+used. The fallback does not contain roles or role variants.
 
 ## LLM Configuration
 
@@ -130,26 +145,29 @@ python -m job_harbor run
 
 ## Profile Configuration
 
-The profile is automatically loaded from `guia-laboral/cv/cv-es.adoc`. If the repo is not at the default location, set `GUIA_LABORAL_PATH` in `.env`.
+The profile is automatically loaded from `guia-laboral/cv/cv-es.adoc` and
+`guia-laboral/resume/resume-es.adoc`. If the repo is not at the default location, set
+`GUIA_LABORAL_PATH` in `.env`.
 
-You can also override preferences in `config.yaml` (auto-created on first run):
+You can override preferences in `config.yaml` (auto-created on first run):
 
 ```yaml
 preferences:
   locations:
+    - "Viña del Mar"
     - "Valparaíso"
+    - "Reñaca"
     - "Santiago"
     - "Remoto Chile"
     - "Remoto Mundial"
-  min_match_score: 50
-  keywords:
-    - "QA"
-    - "Automation"
-    - "Full Stack"
-    - "Backend"
-    - "Python"
-    - "Rails"
+  min_match_score: 30
+  hard_filters:
+    max_experience_ratio: 2.5
+    prefer_remote: true
 ```
+
+There is no `keywords` list and no target-role list. The score is based on skills, experience,
+seniority, location, salary and recency.
 
 ## Running
 
@@ -177,11 +195,14 @@ The workflow runs automatically Mon-Fri at 9 AM Chile time.
 
 ### Setup steps:
 
-1. Make `guia-laboral` repo **public** (recommended) — no token needed for checkout.
-   - Or add `GH_PAT` as a repo secret if you want to keep it private.
+1. Keep `guia-laboral` accessible to the runner.
+   - If it is public, no token is needed for checkout.
+   - If it is private, add `GH_PAT` as a repository secret with read access to it.
 2. Go to your repo → Settings → Secrets and variables → Actions
 3. Add `GEMINI_API_KEY` as a repository secret (optional, needed only for LLM matching)
 4. Optionally add `GEMINI_MODEL` as a secret if you want a non-default model
+5. Set `JOB_HARBOR_REQUIRE_PROFILE=1` in the workflow and declare
+   `JOB_HARBOR_EXPERIENCE_YEARS` explicitly for the private runner.
 
 ### Where do results go?
 

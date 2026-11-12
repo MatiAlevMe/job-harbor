@@ -4,6 +4,10 @@
 
 Job Harbor lee tu perfil desde [`guia-laboral`](https://github.com/MatiAlevMe/guia-laboral), busca ofertas en múltiples fuentes (LinkedIn, GetOnBoard, RemoteOK, Himalayas, Remotive, VacantesDigitales, Jooble), las matchea usando keyword matching + LLM (Gemini API free tier), y te entrega un ranking de mejores oportunidades.
 
+El perfil se describe por skills, experiencia, educación y ubicación. No usa roles objetivo ni
+variantes de resume por rol; los PDF de `dist/` son artefactos para personas y no son entrada del
+matcher.
+
 **Costo total: $0**
 
 ## Stack
@@ -15,8 +19,8 @@ Job Harbor lee tu perfil desde [`guia-laboral`](https://github.com/MatiAlevMe/gu
 ```
 ┌─────────────────────────┐         ┌──────────────────────────┐
 │  job-harbor (PÚBLICO)   │         │  guia-laboral (perfil)   │
-│  ├─ scrapers/           │ ◄────── │  └─ resume-es.adoc        │
-│  ├─ matcher/            │  lee    │                          │
+│  ├─ scrapers/           │ ◄────── │  ├─ cv/cv-es.adoc        │
+│  ├─ matcher/            │  lee    │  └─ resume/resume-es.adoc│
 │  └─ main.py             │         └──────────────────────────┘
 └─────────────────────────┘
            │
@@ -50,7 +54,7 @@ python -m job_harbor run
 3. En el repo privado: `Settings → Secrets and variables → Actions` y agrega:
    - `GEMINI_API_KEY` — de https://aistudio.google.com/apikey
    - `JOOBLE_API_KEY` — de https://jooble.org/api/about
-   - `GH_PAT` — Personal Access Token con scope `public_repo` (para clonar `guia-laboral`)
+   - `GH_PAT` — Personal Access Token con acceso de lectura a `guia-laboral` (si el perfil es privado)
 4. Listo: corre automáticamente Lun–Vie 9:00 AM (Chile). También puedes dispararlo manualmente con `workflow_dispatch`.
 
 > 💡 El cron y la configuración ya vienen listos en el template. Solo necesitas el repo privado + los 3 secrets.

@@ -11,11 +11,9 @@ class Profile:
     seniority_level: str = "junior"
     education: str = ""
     projects: list[str] = field(default_factory=list)
-    preferred_roles: list[str] = field(default_factory=list)
     locations: list[str] = field(default_factory=list)
     languages: list[str] = field(default_factory=list)
     raw_text: str = ""
-    resume_variants: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

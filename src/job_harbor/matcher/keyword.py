@@ -223,15 +223,6 @@ class KeywordMatcher:
             else:
                 skills_missing.append(skill)
 
-        # --- Role match: only from preferred_roles, on title+company (not description) ---
-        title_company_lower = f"{job.title} {job.company}".lower()
-        role_match = any(
-            re.search(_word_boundary(w), title_company_lower)
-            for r in self.profile.preferred_roles
-            for w in r.lower().split()
-            if len(w) > 2
-        )
-
         # --- Seniority detection ---
         title_lower = job.title.lower()
 
@@ -255,7 +246,7 @@ class KeywordMatcher:
         exp_ratio_penalty = 0
         exp_match = EXP_RE.search(job_text)
         required_years = int(exp_match.group(1)) if exp_match else 0
-        if required_years > 0:
+        if required_years > 0 and self.profile.experience_years > 0:
             gap = required_years - self.profile.experience_years
             if gap > 0:
                 has_exp_gap = True
@@ -288,7 +279,10 @@ class KeywordMatcher:
                 if ptn.search(job_text):
                     desc_seniority_penalty = max(desc_seniority_penalty, penalty // 2)
                     break
-            if required_years >= 5 and self.profile.experience_years <= 2:
+            if (
+                required_years >= 5
+                and 0 < self.profile.experience_years <= 2
+            ):
                 desc_seniority_penalty = max(desc_seniority_penalty, 10)
                 has_desc_seniority = True
         seniority_penalty += desc_seniority_penalty
@@ -316,32 +310,23 @@ class KeywordMatcher:
         location_score, location_tag = self._calc_location_tier(job)
 
         # --- Scores ---
+        # The profile can be broad. Score by how many concrete skills appear in
+        # the offer and saturate after ten; do not divide by the profile size.
         total_skills = len(self.profile.skills)
         matched_count = len(skills_found)
         if total_skills == 0 or matched_count == 0:
             skill_score = 0
         else:
-            half = max(1, round(total_skills * 0.5))
-            skill_score = round(15 + 25 * min(1.0, matched_count / half))
-
-        role_score = 25 if role_match else 0
-
-        title_keywords_score = 0
-        for role in self.profile.preferred_roles:
-            for w in role.lower().split():
-                if len(w) > 2:
-                    pattern = _word_boundary(w)
-                    if re.search(pattern, title_lower):
-                        title_keywords_score = 10
-                        break
-            if title_keywords_score:
-                break
+            skill_saturation = 10
+            skill_score = round(
+                15 + 25 * min(1.0, matched_count / skill_saturation)
+            )
 
         salary_bonus = _calc_salary_bonus(job.salary_range)
         recency_bonus, days_ago = _calc_recency_bonus(job.posted_date)
 
         total_score = min(100, max(0, round(
-            skill_score + role_score + location_score + title_keywords_score
+            skill_score + location_score
             + salary_bonus + recency_bonus
             - seniority_penalty
         )))
@@ -353,8 +338,6 @@ class KeywordMatcher:
             reason_parts.append(f"Match: {matched_count}/{total_skills}")
         if location_tag != "Sin match":
             reason_parts.append(location_tag)
-        if role_match:
-            reason_parts.append("Rol coincide")
         if has_senior_title:
             reason_parts.append(f"+Senior({seniority_penalty})")
         if has_exp_gap:

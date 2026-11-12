@@ -9,7 +9,7 @@ name: Daily Job Scrape (PRIVATE)
 #    3. Settings > Secrets and variables > Actions > agregar:
 #         - GEMINI_API_KEY   (de https://aistudio.google.com/apikey)
 #         - JOOBLE_API_KEY    (de https://jooble.org/api/about)
-#         - GH_PAT           (token con scope public_repo)
+#         - GH_PAT           (token con lectura del repo privado guia-laboral)
 #    4. El cron corre Lun-Vie 9:00 AM Chile
 #
 #    ⚠️  El cron de GitHub Actions free tier puede saltarse.
@@ -48,6 +48,15 @@ jobs:
           path: guia-laboral
           token: ${{ secrets.GH_PAT }}
 
+      - name: Verify profile sources and record revisions
+        run: |
+          set -euo pipefail
+          test -f guia-laboral/cv/cv-es.adoc
+          test -f guia-laboral/resume/resume-es.adoc
+          echo "## Source revisions" >> "$GITHUB_STEP_SUMMARY"
+          echo "- job-harbor: $(git -C job-harbor rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- guia-laboral: $(git -C guia-laboral rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -57,6 +66,12 @@ jobs:
       - name: Install dependencies
         working-directory: job-harbor
         run: pip install -e .
+
+      - name: Test job-harbor
+        working-directory: job-harbor
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v
 
       - name: Restore database cache
         uses: actions/cache@v4
@@ -68,10 +83,18 @@ jobs:
         working-directory: job-harbor
         env:
           GUIA_LABORAL_PATH: ${{ github.workspace }}/guia-laboral
+          JOB_HARBOR_REQUIRE_PROFILE: '1'
+          JOB_HARBOR_EXPERIENCE_YEARS: '1.5'
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL || 'gemini-2.5-flash' }}
           JOOBLE_API_KEY: ${{ secrets.JOOBLE_API_KEY }}
-        run: python -m job_harbor run --llm gemini
+          LLM: ${{ github.event.inputs.llm || 'gemini' }}
+        run: |
+          if [ "$LLM" = "none" ]; then
+            python -m job_harbor run
+          else
+            python -m job_harbor run --llm gemini
+          fi
 
       - name: Upload results
         uses: actions/upload-artifact@v4

@@ -27,39 +27,38 @@ class LLMMatcher:
         self.profile = profile
         self.backend = backend
 
-    @staticmethod
-    def _detect_role(title: str) -> str:
-        t = title.lower()
-        if re.search(r'\b(qa\s*(automation|engineer|analyst)|test\s*(automation|engineer)|selenium|playwright|sdet)\b', t):
-            return "qa-automation"
-        if re.search(r'\b(mlops|ml\s*engineer|machine\s*learning\s*(engineer|ops|infra)|ai\s*platform)\b', t):
-            return "mlops-engineer"
-        if re.search(r'\b(ai\s*engineer|data\s*scientist|deep\s*learning|llm|rag|gen\s*ai)\b', t):
-            return "ai-engineer"
-        if re.search(r'\b(data\s*engineer|data\s*engineering|etl\s*engineer)\b', t):
-            return "data-engineer"
-        if re.search(r'\b(platform\s*engineer|devops\s*engineer|sre|site\s*reliability|infrastructure\s*engineer)\b', t):
-            return "platform-engineer"
-        if re.search(r'\b(full\s*stack|fullstack)\b', t):
-            return "full-stack"
-        if re.search(r'\b(back\s*end|backend)\b', t):
-            return "backend"
-        return "generic"
-
     def _build_prompt(self, job: Job) -> str:
-        role = self._detect_role(job.title)
-        raw = self.profile.resume_variants.get(role, self.profile.raw_text)
-        raw = raw[:3000] if raw else ""
+        raw = (self.profile.raw_text or "")[:3000]
         exp_years = self.profile.experience_years
+        exp_text = f"{exp_years:g}" if exp_years > 0 else "no declarada"
+
+        if exp_years > 0:
+            experience_rules = f"""1. Si la oferta requiere más experiencia de la que tiene el candidato:
+   - Gap de 1 año o menos: restar 5 puntos
+   - Gap de 2 a 3 años: restar 15 puntos
+   - Gap de 4 a 6 años: restar 30 puntos
+   - Gap de 7+ años: restar 45 puntos
+
+2. Si la oferta requiere 3x o más de la experiencia del candidato (ej: requiere 6+ años y el candidato tiene {exp_text}):
+   - PUNTUACIÓN MÁXIMA = 45, no importa cuántas skills coincidan
+
+3. Si la oferta requiere 2x o más de la experiencia del candidato:
+   - PUNTUACIÓN MÁXIMA = 55, no importa cuántas skills coincidan"""
+        else:
+            experience_rules = (
+                "La experiencia del candidato no está declarada. No apliques "
+                "penalizaciones por gap de años; sí puedes penalizar seniority "
+                "explícita en el título o en la descripción."
+            )
+
         return f"""Eres un reclutador experto evaluando qué tan bien calza una oferta con un perfil.
 
 ## Perfil estructurado del candidato
-- Rol: {self.profile.title}
+- Formación/título: {self.profile.title}
 - Skills: {', '.join(self.profile.skills)}
-- Años de experiencia: {exp_years}
+- Años de experiencia: {exp_text}
 - Educación: {self.profile.education}
 - Ubicaciones preferidas: {', '.join(self.profile.locations)}
-- Roles preferidos: {', '.join(self.profile.preferred_roles)}
 
 ## Experiencia completa del candidato (Resume)
 {raw}
@@ -73,19 +72,13 @@ class LLMMatcher:
 
 ## Reglas de scoring (OBEDECÉ ESTAS REGLAS AL PIE DE LA LETRA)
 
+### Criterio general
+- No evalúes por familia de cargo ni por roles objetivo: no existe una lista de roles preferidos.
+- Evalúa skills concretas, requisitos, experiencia, seniority, ubicación y condiciones.
+- El título sirve para detectar seniority y tecnologías explícitas, no para premiar una familia de cargo.
+
 ### Penalización por experiencia requerida vs. experiencia real:
-
-1. Si la oferta requiere más experiencia de la que tiene el candidato:
-   - Gap de 1 año o menos: restar 5 puntos
-   - Gap de 2 a 3 años: restar 15 puntos
-   - Gap de 4 a 6 años: restar 30 puntos
-   - Gap de 7+ años: restar 45 puntos
-
-2. Si la oferta requiere 3x o más de la experiencia del candidato (ej: requiere 6+ años y el candidato tiene 1.5):
-   - PUNTUACIÓN MÁXIMA = 45, no importa cuántas skills coincidan
-
-3. Si la oferta requiere 2x o más de la experiencia del candidato:
-   - PUNTUACIÓN MÁXIMA = 55, no importa cuántas skills coincidan
+{experience_rules}
 
 4. Detecta seniority explícita en la descripción de la oferta (Senior, Staff, Lead, Principal, Architect, Head, Chief, Director, VP) y aplica penalización adicional de -15 puntos.
 
@@ -106,9 +99,10 @@ class LLMMatcher:
 - Skills faltantes críticos: -5 puntos cada uno
 
 ## Instrucciones adicionales
-- El candidato tiene {exp_years} años de experiencia profesional. NO ignores la brecha de experiencia.
+- No existe una lista de roles preferidos; no la inventes ni premies una oferta por su familia de cargo.
 - El candidato busca trabajo remoto mundial o presencial en Chile. NO califiques como alta una oferta presencial fuera de Chile solo porque las skills coinciden.
-- Si la oferta es "Full Stack Engineer" pero el candidato es junior (1.5 años), trata el requisito de experiencia como el factor dominante.
+- Si la oferta pide más experiencia de la declarada, trata el requisito como un factor dominante.
+- No ignores la seniority explícita ni la brecha de experiencia cuando los años estén declarados.
 
 Devuelve SOLO un JSON válido en este formato (sin markdown, sin explicación adicional):
 {{

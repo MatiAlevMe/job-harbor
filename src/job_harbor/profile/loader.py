@@ -1,4 +1,8 @@
-"""Load professional profile from guia-laboral ADOC files."""
+"""Load the professional profile from guia-laboral AsciiDoc files.
+
+The profile is described by skills, experience, education, location and
+evidence. It does not depend on target roles or role-specific resume variants.
+"""
 
 import os
 import re
@@ -6,52 +10,45 @@ from typing import Optional
 
 from ..model import Profile
 
+REQUIRE_PROFILE_ENV = "JOB_HARBOR_REQUIRE_PROFILE"
+EXPERIENCE_YEARS_ENV = "JOB_HARBOR_EXPERIENCE_YEARS"
+DEFAULT_EXPERIENCE_YEARS = 1.5
 
-def _find_repo_path() -> Optional[str]:
-    env_path = os.environ.get("GUIA_LABORAL_PATH")
-    if env_path and os.path.isdir(env_path):
-        return os.path.abspath(env_path)
-
-    candidates = [
-        "guia-laboral",
-        os.path.join("..", "guia-laboral"),
-        os.path.join("..", "..", "guia-laboral"),
-    ]
-    for c in candidates:
-        if os.path.isdir(c):
-            return os.path.abspath(c)
-    return None
-
-
-def _parse_adoc_field(text: str, key: str) -> str:
-    pattern = rf"- \*{key}\*: (.+)"
-    m = re.search(pattern, text, re.IGNORECASE)
-    return m.group(1).strip() if m else ""
+DEFAULT_LOCATIONS = [
+    "Viña del Mar",
+    "Valparaíso",
+    "Reñaca",
+    "Santiago",
+    "Remoto Chile",
+    "Remoto Mundial",
+]
 
 
 CORE_SKILLS = {
     "Python", "Ruby on Rails", "Ruby", "JavaScript", "TypeScript", "Java",
     "SQL", "React", "Next.js", "Node.js", "Angular", "Vue.js",
     "PostgreSQL", "MySQL", "MongoDB", "SQLite", "NoSQL",
-    "AWS", "Azure", "GCP", "Docker", "Kubernetes", "CI/CD",
-    "Git", "GitHub", "GitLab", "Bitbucket",
+    "AWS", "AWS EC2", "Azure", "GCP", "Docker", "Kubernetes", "CI/CD",
+    "Git", "GitHub", "GitHub Actions", "GitLab", "Bitbucket",
     "Selenium", "Cucumber", "Playwright", "Jenkins", "Maven",
     "Postman", "SoapUI", "BrowserStack", "REST APIs", "GraphQL",
-    "Machine Learning", "Data Engineering", "ETL", "Pandas",
-    "Full Stack", "Backend", "Frontend", "QA Automation",
+    "Machine Learning", "ETL", "Pandas",
     "Linux", "Bash", "Shell", "HTML", "CSS",
     "Rails", "Flask", "Django", "FastAPI",
     "Redis", "Kafka", "RabbitMQ", "Nginx",
     "Terraform", "Ansible", "Puppet", "Chef",
     "Prometheus", "Grafana", "Datadog",
-    "Jira", "Bootstrap", "Data Science", "DevOps",
+    "Jira", "Bootstrap", "Data Science",
     "Chatbot", "API", "REST", "Excel", "Automation",
     "Testing", "Unit Test", "API Testing",
-    ## Expansión desde el CV
     "OpenLayers", "Chart.js", "Leaflet.js", "Vite", "PWA",
     "Service Workers", "IndexedDB", "NASA FIRMS", "Open-Meteo",
-    "MCP", "Vercel AI", "Zavu API", "Faces.app AI",
-    "RAG", "Gemini API", "Ollama", "GHG Protocol",
+    "MCP", "Model Context Protocol", "Vercel AI", "Zavu API", "Faces.app AI",
+    "RAG", "Retrieval Augmented Generation", "LLM", "Embeddings", "Qdrant",
+    "NL2SQL", "Prompt Engineering",
+    "Gemini API", "Ollama", "GHG Protocol", "Emission Factors",
+    "Debian", "Ubuntu", "Sidekiq", "Kilo Code", "OpenCode CLI", "Gemini CLI",
+    "AntiGravity", "ClickUp", "Redes Neuronales",
     "pandas", "scipy", "spm1d", "plotly", "matplotlib",
     "Tkinter", "PyInstaller", "LaTeX", "PL/pgSQL",
     "Google Cloud Translate", "Mobility", "i18n",
@@ -76,9 +73,14 @@ CORE_SKILLS = {
     "Snowflake", "BigQuery", "Redshift",
     "CloudFormation", "CDK", "Pulumi",
     "Vagrant", "VirtualBox", "VMware",
+    "RSpec", "Minitest", "E2E",
 }
 
-CORE_SKILLS_LOWER = {s.lower(): s for s in CORE_SKILLS}
+CORE_SKILLS_LOWER = {skill.lower(): skill for skill in CORE_SKILLS}
+CORE_SKILLS_ORDERED = sorted(
+    CORE_SKILLS_LOWER.items(),
+    key=lambda item: (-len(item[0]), item[0]),
+)
 
 TECH_KEYWORDS = {
     "js", "ts", "py", "rb", "go", "rs", "vue",
@@ -86,73 +88,174 @@ TECH_KEYWORDS = {
     "npm", "yarn", "pip", "gem", "cargo",
 }
 
+
+def _find_repo_path() -> Optional[str]:
+    env_path = os.environ.get("GUIA_LABORAL_PATH")
+    if env_path:
+        return os.path.abspath(env_path) if os.path.isdir(env_path) else None
+
+    candidates = [
+        "guia-laboral",
+        os.path.join("..", "guia-laboral"),
+        os.path.join("..", "..", "guia-laboral"),
+    ]
+    for candidate in candidates:
+        if os.path.isdir(candidate):
+            return os.path.abspath(candidate)
+    return None
+
+
+def _parse_adoc_field(text: str, key: str) -> str:
+    pattern = rf"- \*{re.escape(key)}\*: (.+)"
+    match = re.search(pattern, text, re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
 def _strip_version(name: str) -> str:
-    name = re.sub(r'[ \t]*\d+\.\d+.*$', '', name)
-    name = re.sub(r'[ \t]*\d+.*$', '', name)
-    name = re.sub(r'\s*\([^)]*\)', '', name)
-    name = re.sub(r'\s*\+\s*$', '', name)
-    return name.strip()
+    """Remove a trailing version and AsciiDoc line continuations.
+
+    Keeps product names such as ``AWS EC2``, ``C++`` and ``C#`` intact.
+    """
+    name = name.strip()
+    name = re.sub(r"\s+v?\d+(?:\.\d+)*$", "", name)
+    name = re.sub(r"\s+\+\s*$", "", name)
+    return name.strip(" .;,")
+
 
 def _looks_like_tech(term: str) -> bool:
-    if not term or len(term) <= 1:
+    if not term or len(term) <= 1 or len(term) > 40:
         return False
-    if re.match(r'^[A-Z][a-z]', term):
+    if re.search(r"[\s—–:]", term):
+        return False
+    if term.count("/") > 1:
+        return False
+    if re.match(r"^[A-Z][a-z]", term):
         return True
-    if re.match(r'^[A-Z]{2,}', term):
+    if re.match(r"^[A-Z]{2,}", term):
         return True
-    if '.' in term and not term.endswith('.'):
+    if "." in term and not term.endswith("."):
         return True
     if term.lower() in TECH_KEYWORDS:
         return True
     return False
 
-def _extract_skills(text: str) -> list[str]:
+
+def _canonical_skill(term: str) -> Optional[str]:
+    term_lower = term.lower()
+    if term_lower in CORE_SKILLS_LOWER:
+        return CORE_SKILLS_LOWER[term_lower]
+
+    for core_lower, core_original in CORE_SKILLS_ORDERED:
+        pattern = rf"(?<![a-z0-9]){re.escape(core_lower)}(?![a-z0-9])"
+        if re.search(pattern, term_lower):
+            return core_original
+
+    if _looks_like_tech(term):
+        return term
+    return None
+
+
+def _split_skill_values(value: str) -> list[str]:
+    value = value.strip()
+    parts = re.split(r"[,;·|•()\[\]—–]", value)
+    return [part.strip(" .;,") for part in parts if part.strip(" .;,")]
+
+
+def _extract_named_section(text: str, section_name: str) -> str:
+    pattern = rf"^(?:==|##)\s*{re.escape(section_name)}\s*$"
+    match = re.search(pattern, text, re.MULTILINE | re.IGNORECASE)
+    if not match:
+        return ""
+
+    start = match.end()
+    next_section = re.search(r"^(?:==|##)\s+.+$", text[start:], re.MULTILINE)
+    end = start + next_section.start() if next_section else len(text)
+    return text[start:end]
+
+
+def _extract_skills(cv_text: str, resume_text: str) -> list[str]:
     skills = set()
     patterns = [
+        r"_Especialidades_: (.+)",
         r"_Stack(?: especializado)?_: (.+)",
+        r"_AI Coding Workflows_: (.+)",
         r"Stack: (.+)",
         r"\*Stack\*: (.+)",
         r"\*Herramientas\*: (.+)",
     ]
-    for p in patterns:
-        for m in re.finditer(p, text, re.IGNORECASE):
-            parts = re.split(r"[,;·|•]", m.group(1))
-            for part in parts:
-                part = part.strip().rstrip(".")
-                part = _strip_version(part)
-                if part and len(part) > 1:
-                    if part in CORE_SKILLS:
-                        skills.add(part)
-                        continue
-                    term_lower = part.lower()
-                    matched = False
-                    for core_lower, core_orig in CORE_SKILLS_LOWER.items():
-                        if core_lower in term_lower or term_lower in core_lower:
-                            skills.add(core_orig)
-                            matched = True
-                            break
-                    if not matched and _looks_like_tech(part):
-                        skills.add(part)
+
+    for pattern in patterns:
+        for match in re.finditer(pattern, cv_text, re.IGNORECASE):
+            for part in _split_skill_values(match.group(1)):
+                canonical = _canonical_skill(_strip_version(part))
+                if canonical:
+                    skills.add(canonical)
+
+    for section_name in ("Habilidades", "Skills"):
+        block = _extract_named_section(resume_text, section_name)
+        for line in block.splitlines():
+            match = re.match(r"^\*([^*]+):\*\s*(.+)$", line.strip())
+            if not match:
+                continue
+            for part in _split_skill_values(match.group(2)):
+                canonical = _canonical_skill(_strip_version(part))
+                if canonical:
+                    skills.add(canonical)
 
     if not skills:
         return ["Python", "Ruby on Rails", "JavaScript", "SQL", "Selenium"]
+
     return sorted(skills)
 
 
-def _extract_sections(text: str, section_name: str) -> list[str]:
-    items = []
-    pattern = rf"### {re.escape(section_name)}.*?\n(.*?)(?=\n###|\Z)"
-    m = re.search(pattern, text, re.DOTALL)
-    if m:
-        block = m.group(1)
-        for line in block.split("\n"):
-            line = line.strip()
-            if line.startswith("- **") or line.startswith("- "):
-                items.append(line.lstrip("- ").strip())
-    return items
+def _extract_name(text: str) -> str:
+    match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
+    if not match:
+        match = re.search(r"^=\s+(.+)$", text, re.MULTILINE)
+    return match.group(1).strip() if match else ""
+
+
+def _extract_title(text: str) -> str:
+    match = re.search(r"^\*_(.+?)_\*\s*$", text, re.MULTILINE)
+    if match:
+        return match.group(1).strip()
+    return "Ingeniero Civil Informático"
+
+
+def _extract_projects(text: str) -> list[str]:
+    block = _extract_named_section(text, "Proyectos")
+    if not block:
+        block = _extract_named_section(text, "Projects")
+    if not block:
+        return []
+    return [match.strip() for match in re.findall(r"^###\s+(.+)$", block, re.MULTILINE)]
+
+
+def _extract_education(text: str) -> str:
+    match = re.search(
+        r"\*\*Ingeniero Civil Informático\*\*.*?\((\d{4})\s*-\s*(\d{4})\)",
+        text,
+    )
+    if match:
+        return match.group(0).strip()
+    return "Ingeniero Civil Informático — PUCV"
+
+
+def _get_experience_years() -> float:
+    raw = os.environ.get(EXPERIENCE_YEARS_ENV, "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value >= 0:
+                return value
+        except ValueError:
+            pass
+    return DEFAULT_EXPERIENCE_YEARS
 
 
 def _calc_seniority_level(experience_years: float) -> str:
+    if experience_years <= 0:
+        return "unknown"
     if experience_years < 2:
         return "junior"
     if experience_years < 5:
@@ -162,84 +265,96 @@ def _calc_seniority_level(experience_years: float) -> str:
     return "lead"
 
 
-def load_profile(cv_rel_path: Optional[str] = None) -> Profile:
+def _required_mode(required: Optional[bool]) -> bool:
+    if required is not None:
+        return required
+    value = os.environ.get(REQUIRE_PROFILE_ENV, "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
+def _read(path: str) -> str:
+    with open(path, "r", encoding="utf-8-sig") as handle:
+        return handle.read()
+
+
+def _locations(text: str) -> list[str]:
+    city = _parse_adoc_field(text, "City")
+    city_name = city.split(",")[0].strip() if city else ""
+    locations = []
+    if city_name:
+        locations.append(city_name)
+    for location in DEFAULT_LOCATIONS:
+        if location.lower() not in {item.lower() for item in locations}:
+            locations.append(location)
+    return locations
+
+
+def _default_profile() -> Profile:
+    experience_years = _get_experience_years()
+    return Profile(
+        name="Candidato",
+        title="Ingeniero Civil Informático",
+        skills=["Python", "Ruby on Rails", "JavaScript", "SQL", "Selenium"],
+        experience_years=experience_years,
+        seniority_level=_calc_seniority_level(experience_years),
+        education="Ingeniero Civil Informático",
+        projects=[],
+        locations=list(DEFAULT_LOCATIONS),
+        languages=["Spanish", "English C2"],
+    )
+
+
+def load_profile(
+    cv_rel_path: Optional[str] = None,
+    required: Optional[bool] = None,
+) -> Profile:
+    """Load the profile from ``guia-laboral``.
+
+    ``required=True`` (or ``JOB_HARBOR_REQUIRE_PROFILE=1``) turns a missing
+    repository or missing source file into ``FileNotFoundError`` instead of a
+    silent hardcoded fallback. The private runner enables this mode.
+    """
+    must_exist = _required_mode(required)
     repo_path = _find_repo_path()
+
     if not repo_path:
-        return Profile(
-            name="Matías Vizancio Alevropulos Erlbaun",
-            title="Ingeniero Civil Informático | Full Stack Engineer & QA Automation",
-            skills=["Python", "Ruby on Rails", "JavaScript", "SQL", "Selenium",
-                    "Cucumber", "Jenkins", "Git", "AWS", "Postman", "MySQL",
-                    "Playwright", "CI/CD", "TypeScript", "Java", "React"],
-            experience_years=1.5,
-            seniority_level=_calc_seniority_level(1.5),
-            education="Ingeniero Civil Informático — PUCV (2025)",
-            projects=["KineViz", "FireGuard", "MCP Server"],
-            preferred_roles=["QA Automation", "Full Stack", "Backend"],
-            locations=["Valparaíso", "Viña del Mar", "Reñaca", "Santiago", "Remoto Chile", "Remoto Mundial"],
-            languages=["Spanish", "English C2"],
-        )
+        if must_exist:
+            raise FileNotFoundError(
+                "No se encontró guia-laboral. Define GUIA_LABORAL_PATH."
+            )
+        return _default_profile()
 
     cv_path = cv_rel_path or os.path.join(repo_path, "cv", "cv-es.adoc")
     resume_path = os.path.join(repo_path, "resume", "resume-es.adoc")
 
-    # Read both for structured field parsing (skills, title, projects, etc.)
-    text = ""
-    for p in [cv_path, resume_path]:
-        if os.path.isfile(p):
-            with open(p, "r", encoding="utf-8") as f:
-                text += f.read() + "\n"
+    missing = [path for path in (cv_path, resume_path) if not os.path.isfile(path)]
+    if missing and must_exist:
+        raise FileNotFoundError(
+            "Faltan archivos del perfil: " + ", ".join(missing)
+        )
 
-    # For LLM context, use only the resume — concise, complete, curated
-    raw_text = ""
-    if os.path.isfile(resume_path):
-        with open(resume_path, "r", encoding="utf-8") as f:
-            raw_text = f.read()
+    cv_text = _read(cv_path) if os.path.isfile(cv_path) else ""
+    resume_text = _read(resume_path) if os.path.isfile(resume_path) else ""
 
-    # Load role-specific resume variants (Spanish by default, fallback English)
-    resume_dir = os.path.join(repo_path, "resume")
-    resume_variants: dict[str, str] = {}
-    _known_variants = ["ai-engineer", "qa-automation", "full-stack", "backend", "mlops-engineer", "data-engineer", "platform-engineer"]
-    for role in _known_variants:
-        candidate = os.path.join(resume_dir, f"resume-{role}-es.adoc")
-        if not os.path.isfile(candidate):
-            candidate = os.path.join(resume_dir, f"resume-{role}-en.adoc")
-        if os.path.isfile(candidate):
-            with open(candidate, "r", encoding="utf-8") as f:
-                resume_variants[role] = f.read()
+    if not cv_text and not resume_text:
+        if must_exist:
+            raise FileNotFoundError(
+                "El perfil no contiene cv-es.adoc ni resume-es.adoc legibles."
+            )
+        return _default_profile()
 
-    name = _parse_adoc_field(text, "Name") or "Matías Vizancio Alevropulos Erlbaun"
-
-    title_match = re.search(r"\*{0,2}_?([^*_]+Full Stack[^_]*)_?\*{0,2}", text)
-    title = title_match.group(1).strip() if title_match else "Ingeniero Civil Informático"
-
-    skills = _extract_skills(text)
-    if not skills:
-        skills = ["Python", "Ruby on Rails", "JavaScript", "SQL", "Selenium"]
-
-    experience_years = 1.5
-
-    edu_match = re.search(r"\*\*Ingeniero Civil Informático\*\*.*?\((\d{4})\s*-\s*(\d{4})\)", text)
-    education = edu_match.group(0).strip() if edu_match else "Ingeniero Civil Informático — PUCV"
-
-    projects = []
-    proj_match = re.findall(r"### ([A-Za-z].*?)\n", text)
-    for p in proj_match:
-        p = p.strip()
-        if p not in ["Sobre Mí", "Información Personal", "Experiencia"]:
-            projects.append(p)
+    text = cv_text + "\n" + resume_text
+    experience_years = _get_experience_years()
 
     return Profile(
-        name=name,
-        title=title,
-        skills=skills,
+        name=_extract_name(text) or "Candidato",
+        title=_extract_title(text),
+        skills=_extract_skills(cv_text, resume_text),
         experience_years=experience_years,
         seniority_level=_calc_seniority_level(experience_years),
-        education=education,
-        projects=projects[:6],
-        preferred_roles=["QA Automation", "Full Stack", "Backend"],
-        locations=["Valparaíso", "Santiago", "Remoto Chile", "Remoto Mundial"],
+        education=_extract_education(text),
+        projects=_extract_projects(text)[:6],
+        locations=_locations(text),
         languages=["Spanish", "English C2"],
-        raw_text=raw_text,
-        resume_variants=resume_variants,
+        raw_text=resume_text,
     )

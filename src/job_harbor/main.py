@@ -41,9 +41,11 @@ def _load_dotenv():
 def _load_config() -> dict:
     defaults = {
         "preferences": {
-            "locations": ["Valparaíso", "Santiago", "Remoto Chile", "Remoto Mundial"],
+            "locations": [
+                "Viña del Mar", "Valparaíso", "Reñaca", "Santiago",
+                "Remoto Chile", "Remoto Mundial",
+            ],
             "min_match_score": 30,
-            "keywords": ["QA", "Automation", "Full Stack", "Backend", "Python", "Rails"],
         }
     }
     if CONFIG_PATH.exists():
@@ -55,9 +57,11 @@ def _load_config() -> dict:
 def _save_default_config():
     defaults = {
         "preferences": {
-            "locations": ["Valparaíso", "Santiago", "Remoto Chile", "Remoto Mundial"],
+            "locations": [
+                "Viña del Mar", "Valparaíso", "Reñaca", "Santiago",
+                "Remoto Chile", "Remoto Mundial",
+            ],
             "min_match_score": 30,
-            "keywords": ["QA", "Automation", "Full Stack", "Backend", "Python", "Rails"],
         }
     }
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
@@ -67,7 +71,7 @@ def _save_default_config():
 
 def _apply_hard_filters(profile: Profile, config: dict):
     hard_filters = config.get("preferences", {}).get("hard_filters", {})
-    if not hard_filters:
+    if not hard_filters or profile.experience_years <= 0:
         return
 
     max_ratio = hard_filters.get("max_experience_ratio", 2.5)
@@ -110,7 +114,8 @@ def cmd_run(llm: Optional[str] = None):
 
     with console.status("[bold cyan]Loading profile...") as status:
         profile = load_profile()
-        console.print(f"  Profile: [green]{profile.name}[/green]")
+        source = os.environ.get("GUIA_LABORAL_PATH", "auto")
+        console.print(f"  Profile: [green]{profile.name}[/green] ({source})")
         console.print(f"  Skills: {', '.join(profile.skills[:8])}...")
 
     status.update("[bold cyan]Scraping jobs...")
