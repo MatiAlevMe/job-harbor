@@ -44,6 +44,13 @@ def init_db():
             posted_date TEXT,
             match_score REAL DEFAULT 0.0,
             match_reason TEXT,
+            eligible INTEGER DEFAULT 1,
+            eligibility_reason TEXT,
+            score_breakdown TEXT,
+            llm_model TEXT,
+            llm_score REAL,
+            profile_sha TEXT,
+            first_seen_run INTEGER,
             created_at TEXT DEFAULT (datetime('now')),
             updated_at TEXT DEFAULT (datetime('now'))
         )
@@ -54,7 +61,18 @@ def init_db():
             timestamp TEXT DEFAULT (datetime('now')),
             total_jobs INTEGER DEFAULT 0,
             matched_jobs INTEGER DEFAULT 0,
-            llm_used INTEGER DEFAULT 0
+            llm_used INTEGER DEFAULT 0,
+            profile_sha TEXT,
+            engine_sha TEXT,
+            llm_model TEXT,
+            llm_calls INTEGER DEFAULT 0,
+            llm_failures INTEGER DEFAULT 0,
+            llm_cached INTEGER DEFAULT 0,
+            llm_skipped INTEGER DEFAULT 0,
+            sources_json TEXT,
+            eligible_jobs INTEGER DEFAULT 0,
+            started_at TEXT,
+            finished_at TEXT
         )
     """)
     conn.execute("""
@@ -80,14 +98,36 @@ def init_db():
             "eligible": "INTEGER DEFAULT 1",
             "eligibility_reason": "TEXT",
             "score_breakdown": "TEXT",
+            "llm_model": "TEXT",
             "llm_score": "REAL",
+            "profile_sha": "TEXT",
+            "first_seen_run": "INTEGER",
+        },
+    )
+    _ensure_columns(
+        conn,
+        "runs",
+        {
+            "profile_sha": "TEXT",
+            "engine_sha": "TEXT",
+            "llm_model": "TEXT",
+            "llm_calls": "INTEGER DEFAULT 0",
+            "llm_failures": "INTEGER DEFAULT 0",
+            "llm_cached": "INTEGER DEFAULT 0",
+            "llm_skipped": "INTEGER DEFAULT 0",
+            "sources_json": "TEXT",
+            "eligible_jobs": "INTEGER DEFAULT 0",
+            "started_at": "TEXT",
+            "finished_at": "TEXT",
         },
     )
     conn.commit()
     conn.close()
 
 
-def save_job(job: Job) -> bool:
+def save_job(
+    job: Job, *, run_id: Optional[int] = None, profile_sha: Optional[str] = None
+) -> bool:
     conn = get_connection()
     try:
         conn.execute("""
@@ -95,8 +135,8 @@ def save_job(job: Job) -> bool:
                 (title, company, location, remote, url, description,
                  requirements, source, salary_range, posted_date,
                  match_score, match_reason, eligible, eligibility_reason,
-                 score_breakdown)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 score_breakdown, profile_sha, first_seen_run)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             job.title, job.company, job.location, int(job.remote),
             job.url, job.description,
@@ -106,6 +146,8 @@ def save_job(job: Job) -> bool:
             job.eligibility_reason,
             json.dumps(job.score_breakdown, ensure_ascii=False)
             if job.score_breakdown else "",
+            profile_sha,
+            run_id,
         ))
         conn.commit()
         return conn.total_changes > 0
@@ -122,6 +164,8 @@ def update_job_score(
     eligibility_reason: Optional[str] = None,
     score_breakdown: Optional[dict] = None,
     llm_score: Optional[float] = None,
+    llm_model: Optional[str] = None,
+    profile_sha: Optional[str] = None,
 ):
     fields = [
         "match_score = ?",
@@ -142,6 +186,12 @@ def update_job_score(
     if llm_score is not None:
         fields.append("llm_score = ?")
         params.append(float(llm_score))
+    if llm_model is not None:
+        fields.append("llm_model = ?")
+        params.append(llm_model)
+    if profile_sha is not None:
+        fields.append("profile_sha = ?")
+        params.append(profile_sha)
 
     params.append(url)
     conn = get_connection()
@@ -223,6 +273,117 @@ def job_exists(url: str) -> bool:
 def _utcnow() -> datetime:
     """Naive UTC timestamp, matching SQLite's ``datetime('now')`` format."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _iso_now() -> str:
+    return _utcnow().isoformat(timespec="seconds")
+
+
+def start_run(
+    *,
+    profile_sha: str = "",
+    engine_sha: str = "",
+    llm_model: str = "",
+    sources: Optional[list[dict]] = None,
+) -> int:
+    """Open a run row before scraping and return its id.
+
+    The row is completed with :func:`finish_run`; keeping it open lets the
+    summary show a run that failed halfway instead of hiding it.
+    """
+    now = _iso_now()
+    conn = get_connection()
+    try:
+        cursor = conn.execute(
+            """
+            INSERT INTO runs
+                (timestamp, started_at, profile_sha, engine_sha, llm_model,
+                 sources_json)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                now,
+                now,
+                profile_sha,
+                engine_sha,
+                llm_model,
+                json.dumps(sources or [], ensure_ascii=False),
+            ),
+        )
+        conn.commit()
+        return int(cursor.lastrowid)
+    finally:
+        conn.close()
+
+
+def finish_run(
+    run_id: int,
+    *,
+    total_jobs: int,
+    matched_jobs: int,
+    llm_used: bool = False,
+    eligible_jobs: int = 0,
+    llm_calls: int = 0,
+    llm_failures: int = 0,
+    llm_cached: int = 0,
+    llm_skipped: int = 0,
+    llm_model: Optional[str] = None,
+    sources: Optional[list[dict]] = None,
+) -> None:
+    """Close a run with counts, model and per-source results."""
+    fields = [
+        "total_jobs = ?",
+        "matched_jobs = ?",
+        "llm_used = ?",
+        "eligible_jobs = ?",
+        "llm_calls = ?",
+        "llm_failures = ?",
+        "llm_cached = ?",
+        "llm_skipped = ?",
+        "finished_at = ?",
+    ]
+    params: list = [
+        int(total_jobs),
+        int(matched_jobs),
+        int(bool(llm_used)),
+        int(eligible_jobs),
+        int(llm_calls),
+        int(llm_failures),
+        int(llm_cached),
+        int(llm_skipped),
+        _iso_now(),
+    ]
+    if llm_model is not None:
+        fields.append("llm_model = ?")
+        params.append(llm_model)
+    if sources is not None:
+        fields.append("sources_json = ?")
+        params.append(json.dumps(sources, ensure_ascii=False))
+
+    params.append(int(run_id))
+    conn = get_connection()
+    try:
+        conn.execute(f"UPDATE runs SET {', '.join(fields)} WHERE id = ?", params)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_run(run_id: Optional[int] = None) -> Optional[dict]:
+    """Return one run by id, or the most recent run."""
+    conn = get_connection()
+    try:
+        if run_id is None:
+            row = conn.execute(
+                "SELECT * FROM runs ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM runs WHERE id = ?", (int(run_id),)
+            ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
 
 
 def _loads_list(value: Optional[str]) -> list[str]:

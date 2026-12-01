@@ -2,6 +2,7 @@
 
 import datetime
 import os
+import subprocess
 import sys
 import argparse
 import re
@@ -188,6 +189,25 @@ def _env_number(name: str, default, cast):
         return default
 
 
+def _engine_sha() -> str:
+    """Engine commit, from the workflow env or the local checkout."""
+    env_sha = os.environ.get("JOB_HARBOR_ENGINE_SHA", "").strip()
+    if env_sha:
+        return env_sha
+    root = Path(__file__).resolve().parents[2]
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
 def _apply_llm_result(
     job: Job, llm_score: float, reason: str, result=None, model: Optional[str] = None
 ):
@@ -218,6 +238,7 @@ def _apply_llm_result(
         eligibility_reason=job.eligibility_reason,
         score_breakdown=breakdown,
         llm_score=float(llm_score),
+        llm_model=result.model if result is not None else model,
     )
     job.match_score = blended
     job.match_reason = reason
@@ -238,6 +259,12 @@ def cmd_run(llm: Optional[str] = None):
         source = os.environ.get("GUIA_LABORAL_PATH", "auto")
         console.print(f"  Profile: [green]{profile.name}[/green] ({source})")
         console.print(f"  Skills: {', '.join(profile.skills[:8])}...")
+
+    run_id = db.start_run(
+        profile_sha=profile.profile_hash,
+        engine_sha=_engine_sha(),
+    )
+    source_stats: list[dict] = []
 
     status.update("[bold cyan]Scraping jobs...")
     try:
@@ -273,11 +300,23 @@ def cmd_run(llm: Optional[str] = None):
                 else scraper.scrape(limit=20)
             )
             all_jobs.extend(jobs)
+            source_stats.append({"name": scraper.name, "count": len(jobs)})
             console.print(f"  [green]OK[/green] {scraper.name}: {len(jobs)} ofertas")
         except Exception as e:
+            source_stats.append(
+                {"name": scraper.name, "count": 0, "error": str(e)[:200]}
+            )
             console.print(f"  [red]ERR[/red] {scraper.name}: {e}")
 
     if ats_scraper and ats_scraper.failures:
+        ats_entry = next(
+            (entry for entry in source_stats if entry["name"] == "ats"), None
+        )
+        if ats_entry is not None:
+            ats_entry["errors"] = [
+                f"{company.ats}/{company.slug}: {str(error)[:160]}"
+                for company, error in ats_scraper.failures[:10]
+            ]
         for company, error in ats_scraper.failures:
             console.print(
                 f"  [yellow]ATS[/yellow] {company.ats}/{company.slug}: {error}"
@@ -299,7 +338,7 @@ def cmd_run(llm: Optional[str] = None):
         previous_score = (
             float(previous.get("match_score") or 0) if previous else 0.0
         )
-        db.save_job(job)
+        db.save_job(job, run_id=run_id, profile_sha=profile.profile_hash)
         breakdown = kw_matcher.evaluate(job)
         # Keep the previous score as a candidate signal for thin descriptions.
         job.candidate_score = max(breakdown.score, previous_score)
@@ -310,7 +349,12 @@ def cmd_run(llm: Optional[str] = None):
             eligible=breakdown.eligible,
             eligibility_reason=breakdown.eligibility_reason,
             score_breakdown=breakdown.as_dict(),
+            profile_sha=profile.profile_hash,
         )
+
+    llm_cached = 0
+    llm_stats = None
+    llm_models: set[str] = set()
 
     if llm and llm != "none":
         status.update("[bold cyan]Running LLM matcher...")
@@ -347,6 +391,8 @@ def cmd_run(llm: Optional[str] = None):
                         cached_row.get("reason") or "✨ IA: cache",
                         model=cached_row.get("model"),
                     )
+                    if cached_row.get("model"):
+                        llm_models.add(cached_row["model"])
                     cached += 1
                     continue
 
@@ -360,6 +406,7 @@ def cmd_run(llm: Optional[str] = None):
 
                 reason = f"✨ IA: {result.reason}"
                 _apply_llm_result(job, result.score, reason, result)
+                llm_models.add(result.model)
                 db.save_llm_evaluation(
                     cache_key=llm_matcher.cache_key(job, result.model),
                     description_hash=llm_matcher.description_hash(job),
@@ -375,6 +422,8 @@ def cmd_run(llm: Optional[str] = None):
                 evaluated += 1
 
             stats = llm_matcher.stats
+            llm_stats = stats
+            llm_cached = cached
             console.print(
                 f"  [green]LLM[/green] {evaluated} evaluadas, {cached} cacheadas, "
                 f"{failed} fallidas | llamadas {stats.calls}, "
@@ -392,14 +441,32 @@ def cmd_run(llm: Optional[str] = None):
             if llm_matcher is not None:
                 llm_matcher.close()
 
-    matched = db.get_matched_jobs(min_score=config["preferences"]["min_match_score"])
-    db.log_run(
-        len(all_jobs),
-        len(matched),
+    min_score = config["preferences"]["min_match_score"]
+    matched = db.get_matched_jobs(min_score=min_score)
+    run_eligible = sum(1 for job in all_jobs if job.eligible)
+    run_matched = sum(
+        1
+        for job in all_jobs
+        if job.eligible and job.match_score >= min_score
+    )
+    db.finish_run(
+        run_id,
+        total_jobs=len(all_jobs),
+        matched_jobs=run_matched,
         llm_used=bool(llm and llm != "none"),
+        eligible_jobs=run_eligible,
+        llm_calls=llm_stats.calls if llm_stats else 0,
+        llm_failures=llm_stats.failures if llm_stats else 0,
+        llm_cached=llm_cached,
+        llm_skipped=llm_stats.skipped if llm_stats else 0,
+        llm_model=", ".join(sorted(model for model in llm_models if model)),
+        sources=source_stats,
     )
 
-    console.print(f"\n[bold]Job Harbor — {len(all_jobs)} ofertas analizadas | {len(matched)} relevantes[/bold]\n")
+    console.print(
+        f"\n[bold]Job Harbor — {len(all_jobs)} ofertas analizadas | "
+        f"{run_matched} relevantes en esta corrida[/bold]\n"
+    )
 
     if matched:
         table = Table(box=None)
@@ -523,6 +590,26 @@ def cli():
     sub.add_parser("list", help="Listar ofertas almacenadas")
     sub.add_parser("history", help="Ver historial de ejecuciones")
 
+    summary_parser = sub.add_parser(
+        "summary", help="Generar el resumen Markdown de una ejecución"
+    )
+    summary_parser.add_argument(
+        "--run-id", type=int, default=None, help="Id de runs; por defecto el último"
+    )
+    summary_parser.add_argument(
+        "--min-score", type=float, default=30.0,
+        help="Umbral de relevancia (default: 30)",
+    )
+    summary_parser.add_argument(
+        "--limit", type=int, default=15, help="Filas del top (default: 15)"
+    )
+    summary_parser.add_argument(
+        "--output", default="-", help="Archivo de salida; '-' escribe en stdout"
+    )
+    summary_parser.add_argument(
+        "--db", default=None, help="Ruta alternativa a jobs.db"
+    )
+
     args = parser.parse_args()
 
     if args.command == "run":
@@ -531,6 +618,10 @@ def cli():
         cmd_list()
     elif args.command == "history":
         cmd_history()
+    elif args.command == "summary":
+        from .summary import summary_cli
+
+        return summary_cli(args)
     else:
         parser.print_help()
 
