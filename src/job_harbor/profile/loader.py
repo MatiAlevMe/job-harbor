@@ -419,10 +419,12 @@ def _locations(text: str) -> list[str]:
 
 def _default_profile() -> Profile:
     experience_years = _get_experience_years()
+    skills = ["Python", "Ruby on Rails", "JavaScript", "SQL", "Selenium"]
     return Profile(
         name="Candidato",
         title="Ingeniero Civil Informático",
-        skills=["Python", "Ruby on Rails", "JavaScript", "SQL", "Selenium"],
+        skills=list(skills),
+        cv_skills=list(skills),
         experience_years=experience_years,
         seniority_level=_calc_seniority_level(experience_years),
         education="Ingeniero Civil Informático",
@@ -476,6 +478,9 @@ def load_profile(
     project_stacks, evidence = _extract_project_stacks(stacks_text)
     text = cv_text + "\n" + resume_text
     experience_years = _get_experience_years()
+    # Keep cv/resume skills separate: project-only skills are evidence, not a
+    # direct CV claim, and the matcher weights them differently.
+    cv_skills = _extract_skills(cv_text, resume_text)
     profile_hash = hashlib.sha256(
         (cv_text + "\0" + resume_text + "\0" + stacks_text).encode("utf-8")
     ).hexdigest()
@@ -484,6 +489,7 @@ def load_profile(
         name=_extract_name(text) or "Candidato",
         title=_extract_title(text),
         skills=_extract_skills(cv_text, resume_text, project_stacks),
+        cv_skills=cv_skills,
         experience_years=experience_years,
         seniority_level=_calc_seniority_level(experience_years),
         education=_extract_education(text),

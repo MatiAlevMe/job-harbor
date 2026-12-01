@@ -236,6 +236,16 @@ class KeywordMatcher:
             + self.WEIGHTS["recency"] * recency
         )
         score = 0.0 if not eligibility.eligible else round(composite)
+        capped_by_experience = False
+        if (
+            eligibility.eligible
+            and required_years > 0
+            and self.profile.experience_years > 0
+            and required_years / self.profile.experience_years >= 3
+            and score > 45
+        ):
+            score = 45.0
+            capped_by_experience = True
 
         reason_parts: list[str] = []
         if skills.found:
@@ -246,6 +256,8 @@ class KeywordMatcher:
         reason_parts.extend(seniority_tags)
         if skills.evidence:
             reason_parts.append(f"Evidencia: {', '.join(skills.evidence[:2])}")
+        if capped_by_experience:
+            reason_parts.append("Tope 45 (3x exp)")
         if eligibility.eligible and compensation >= 80:
             reason_parts.append("Salario")
         if eligibility.eligible and recency >= 80:

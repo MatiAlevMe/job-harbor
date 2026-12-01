@@ -7,6 +7,7 @@ class Profile:
     name: str = ""
     title: str = ""
     skills: list[str] = field(default_factory=list)
+    cv_skills: list[str] = field(default_factory=list)
     experience_years: float = 0.0
     seniority_level: str = "junior"
     education: str = ""

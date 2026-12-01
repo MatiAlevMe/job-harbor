@@ -106,7 +106,13 @@ def _has_skill(text: str, skill: str) -> bool:
 
 
 def _profile_skill_index(profile: Profile) -> dict[str, str]:
-    return {skill.lower(): skill for skill in profile.skills}
+    """Skills claimed directly by cv/resume.
+
+    Project-stacks skills are kept in ``Profile.skills`` for search, but a
+    technology that only appears in a project is evidence, not a CV skill.
+    """
+    source = profile.cv_skills if profile.cv_skills else profile.skills
+    return {skill.lower(): skill for skill in source}
 
 
 def _evidence_index(profile: Profile) -> dict[str, list[str]]:
