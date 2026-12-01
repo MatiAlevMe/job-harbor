@@ -52,6 +52,7 @@ cp .env.example .env
 | `GEMINI_API_KEY` | No* | API key for Gemini LLM matcher ([get one free](https://aistudio.google.com/apikey)) |
 | `GEMINI_MODELS` | No | Ordered Gemini fallback chain, comma-separated (default: `gemini-3.8-flash,gemini-3.1-flash-lite,gemini-2.5-flash`) |
 | `GEMINI_MODEL` | No | Single Gemini model; used only when `GEMINI_MODELS` is unset |
+| `GEMINI_JSON_MODE` | No | `1` enables strict JSON mode; off by default for model compatibility |
 | `OPENCODE_API_KEY` | No* | OpenCode Go API key, used as the fallback after Gemini |
 | `OPENCODE_GO_BASE_URL` | No | OpenCode Go base URL (default: `https://opencode.ai/inference/go`) |
 | `OPENCODE_GO_MODELS` | No | Go fallback models, comma-separated (default: `deepseek-v4.1-flash,mimo-v2.6-flash`) |
@@ -115,6 +116,8 @@ GEMINI_MODELS=gemini-3.8-flash,gemini-3.1-flash-lite,gemini-2.5-flash
 ```
 
 `GEMINI_MODEL` remains supported for a single model. `gemini-2.0-flash-lite` is retired.
+Strict JSON mode (`GEMINI_JSON_MODE=1`) is optional and **off by default**: some Gemini models
+reject `responseMimeType`; the prompt already requests JSON and the parser tolerates fences.
 
 ### Option B: OpenCode Go (fallback after Gemini)
 

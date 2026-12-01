@@ -9,6 +9,7 @@ from typing import Callable, Optional
 
 from ..resilience import (
     ResilienceError,
+    env_bool,
     env_float,
     get_rate_limiter,
     retry_call,
@@ -65,6 +66,7 @@ class GeminiProvider(LLMProvider):
         rate_limiter=None,
         retry_attempts: int = 5,
         sleep: Callable[[float], None] = time.sleep,
+        json_mode: Optional[bool] = None,
     ):
         super().__init__(models)
         self.api_key = (
@@ -76,6 +78,9 @@ class GeminiProvider(LLMProvider):
         )
         self.retry_attempts = max(1, retry_attempts)
         self._sleep = sleep
+        self.json_mode = (
+            env_bool("GEMINI_JSON_MODE", False) if json_mode is None else json_mode
+        )
 
     def available(self) -> bool:
         if self._client is not None:
@@ -96,7 +101,7 @@ class GeminiProvider(LLMProvider):
             raise ResilienceError("Gemini no configurado", retryable=False)
 
         config = None
-        if genai_types is not None:
+        if self.json_mode and genai_types is not None:
             config = genai_types.GenerateContentConfig(
                 responseMimeType="application/json",
                 temperature=0.1,
@@ -104,37 +109,26 @@ class GeminiProvider(LLMProvider):
 
         def call():
             self._limiter.acquire()
+            client = self._get_client()
             try:
-                client = self._get_client()
                 if config is not None:
-                    try:
-                        return client.models.generate_content(
-                            model=model, contents=prompt, config=config
-                        )
-                    except Exception as exc:  # noqa: BLE001 - JSON mode fallback
-                        message = str(exc).lower()
-                        json_config_error = any(
-                            token in message
-                            for token in (
-                                "response_mime_type",
-                                "response mime",
-                                "responsemimetype",
-                                "response schema",
-                                "response_schema",
-                                "json mode",
-                                "json_mode",
-                            )
-                        )
-                        if not json_config_error:
-                            raise
-                        return client.models.generate_content(
-                            model=model, contents=prompt
-                        )
+                    return client.models.generate_content(
+                        model=model, contents=prompt, config=config
+                    )
                 return client.models.generate_content(model=model, contents=prompt)
             except ResilienceError:
                 raise
             except Exception as exc:  # noqa: BLE001 - provider SDK errors
-                raise _classify_gemini_error(exc) from exc
+                classified = _classify_gemini_error(exc)
+                if config is not None and not classified.retryable:
+                    # Some models reject responseMimeType. Retry once without it.
+                    try:
+                        return client.models.generate_content(
+                            model=model, contents=prompt
+                        )
+                    except Exception as fallback_exc:  # noqa: BLE001
+                        raise _classify_gemini_error(fallback_exc) from fallback_exc
+                raise classified from exc
 
         response = retry_call(
             call,
