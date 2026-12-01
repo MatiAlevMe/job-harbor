@@ -1,6 +1,7 @@
+import json
 import sqlite3
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .model import Job
@@ -47,6 +48,22 @@ def init_db():
             total_jobs INTEGER DEFAULT 0,
             matched_jobs INTEGER DEFAULT 0,
             llm_used INTEGER DEFAULT 0
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS llm_evaluations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            cache_key TEXT UNIQUE NOT NULL,
+            description_hash TEXT NOT NULL,
+            profile_hash TEXT NOT NULL,
+            model TEXT NOT NULL,
+            rubric_version TEXT NOT NULL,
+            score REAL NOT NULL,
+            reason TEXT,
+            skills_match TEXT,
+            skills_gap TEXT,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL
         )
     """)
     conn.commit()
@@ -141,5 +158,98 @@ def job_exists(url: str) -> bool:
             "SELECT 1 FROM jobs WHERE url = ?", (url,)
         ).fetchone()
         return row is not None
+    finally:
+        conn.close()
+
+
+def _utcnow() -> datetime:
+    """Naive UTC timestamp, matching SQLite's ``datetime('now')`` format."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _loads_list(value: Optional[str]) -> list[str]:
+    if not value:
+        return []
+    try:
+        data = json.loads(value)
+    except (TypeError, ValueError):
+        return []
+    return [str(item) for item in data] if isinstance(data, list) else []
+
+
+def get_llm_evaluation(
+    cache_key: str, now: Optional[str] = None
+) -> Optional[dict]:
+    """Return a cached evaluation, or ``None`` if missing or expired."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM llm_evaluations WHERE cache_key = ?", (cache_key,)
+        ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        current = now or _utcnow().isoformat(timespec="seconds")
+        expires_at = data.get("expires_at")
+        if expires_at and expires_at < current:
+            return None
+        data["skills_match"] = _loads_list(data.get("skills_match"))
+        data["skills_gap"] = _loads_list(data.get("skills_gap"))
+        return data
+    finally:
+        conn.close()
+
+
+def save_llm_evaluation(
+    cache_key: str,
+    description_hash: str,
+    profile_hash: str,
+    model: str,
+    rubric_version: str,
+    score: float,
+    reason: str = "",
+    skills_match: Optional[list[str]] = None,
+    skills_gap: Optional[list[str]] = None,
+    ttl_days: int = 30,
+) -> None:
+    """Insert or refresh a cached evaluation."""
+    created_at = _utcnow()
+    expires_at = created_at + timedelta(days=max(0, int(ttl_days)))
+    conn = get_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO llm_evaluations
+                (cache_key, description_hash, profile_hash, model,
+                 rubric_version, score, reason, skills_match, skills_gap,
+                 created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                description_hash = excluded.description_hash,
+                profile_hash = excluded.profile_hash,
+                model = excluded.model,
+                rubric_version = excluded.rubric_version,
+                score = excluded.score,
+                reason = excluded.reason,
+                skills_match = excluded.skills_match,
+                skills_gap = excluded.skills_gap,
+                created_at = excluded.created_at,
+                expires_at = excluded.expires_at
+            """,
+            (
+                cache_key,
+                description_hash,
+                profile_hash,
+                model,
+                rubric_version,
+                float(score),
+                reason,
+                json.dumps(skills_match or [], ensure_ascii=False),
+                json.dumps(skills_gap or [], ensure_ascii=False),
+                created_at.isoformat(timespec="seconds"),
+                expires_at.isoformat(timespec="seconds"),
+            ),
+        )
+        conn.commit()
     finally:
         conn.close()

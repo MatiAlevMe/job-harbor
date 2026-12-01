@@ -50,14 +50,25 @@ cp .env.example .env
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `GEMINI_API_KEY` | No* | API key for Gemini LLM matcher ([get one free](https://aistudio.google.com/apikey)) |
-| `GEMINI_MODEL` | No | Gemini model name (default: `gemini-2.5-flash`) |
+| `GEMINI_MODELS` | No | Ordered Gemini fallback chain, comma-separated (default: `gemini-3.8-flash,gemini-3.1-flash-lite,gemini-2.5-flash`) |
+| `GEMINI_MODEL` | No | Single Gemini model; used only when `GEMINI_MODELS` is unset |
+| `OPENCODE_API_KEY` | No* | OpenCode Go API key, used as the fallback after Gemini |
+| `OPENCODE_GO_BASE_URL` | No | OpenCode Go base URL (default: `https://opencode.ai/inference/go`) |
+| `OPENCODE_GO_MODELS` | No | Go fallback models, comma-separated (default: `deepseek-v4.1-flash,mimo-v2.6-flash`) |
+| `LLM_MAX_JOBS` | No | Jobs refined by the LLM per run (default: `25`) |
+| `LLM_MIN_KEYWORD_SCORE` | No | Minimum keyword score to enter the LLM batch (default: `25`) |
+| `LLM_MAX_CALLS` | No | Total LLM calls per run (default: `60`) |
+| `LLM_CACHE_TTL_DAYS` | No | Evaluation cache TTL (default: `30`) |
 | `GUIA_LABORAL_PATH` | No | Path to `guia-laboral` repo (default: `../guia-laboral`) |
 | `JOB_HARBOR_REQUIRE_PROFILE` | No | `1` makes a missing profile fail instead of using the fallback |
 | `JOB_HARBOR_EXPERIENCE_YEARS` | No | Declared years of experience for seniority and gap rules (default: `1.5`) |
+| `JOB_HARBOR_HTTP_RATE_SECONDS` | No | Default pause between HTTP requests per host (default: `1.0`) |
+| `JOB_HARBOR_RATE_LIMIT_DISABLED` | No | `1` disables rate limiting; use only for tests |
 | `OLLAMA_BASE_URL` | No | Ollama endpoint (default: `http://localhost:11434`) |
 | `OLLAMA_MODEL` | No | Ollama model name (default: `phi4-mini`) |
 
-*\*Required only if using LLM matcher (`--llm` flag)*
+*\*Required only for the corresponding LLM provider. With `--llm auto`, the
+chain tries Gemini, then OpenCode Go, then Ollama.*
 
 ## How the profile (CV) is loaded
 
@@ -95,34 +106,42 @@ used. The fallback does not contain roles or role variants.
 GEMINI_API_KEY=AIzaSy...
 ```
 
-**Available free models (2026):**
+**Fallback chain:** set `GEMINI_MODELS` with comma-separated models. The first one is tried first;
+if it returns 429/5xx, a retired model or invalid JSON, the next one is used.
 
-| Model | Status | Rate |
-|-------|--------|------|
-| `gemini-2.5-flash` | ✅ Free (default) | 10 RPM, 1,500 RPD |
-| `gemini-3-flash` | ✅ Free | 10 RPM, 1,500 RPD |
-| `gemini-3.1-flash-lite` | ✅ Free | 15 RPM, 1,000 RPD |
-
-Set your preferred model:
-
-```
-GEMINI_MODEL=gemini-2.5-flash
+```env
+GEMINI_API_KEY=...
+GEMINI_MODELS=gemini-3.8-flash,gemini-3.1-flash-lite,gemini-2.5-flash
 ```
 
-> **Note:** `gemini-2.0-flash-lite` was deprecated and shut down on June 1, 2026. The code now uses `gemini-2.5-flash` by default.
+`GEMINI_MODEL` remains supported for a single model. `gemini-2.0-flash-lite` is retired.
 
-### Option B: Ollama (local, fully offline)
+### Option B: OpenCode Go (fallback after Gemini)
 
-Use Ollama with a model you already have installed. Recommended for your system:
+OpenCode Go is an OpenAI-compatible gateway. It is optional: the chain skips it when
+`OPENCODE_API_KEY` is empty.
+
+```env
+OPENCODE_API_KEY=...
+OPENCODE_GO_BASE_URL=https://opencode.ai/inference/go
+OPENCODE_GO_MODELS=deepseek-v4.1-flash,mimo-v2.6-flash
+```
+
+- `deepseek-v4.1-flash` is the primary Go fallback; `mimo-v2.6-flash` is the secondary.
+- The provider sends `x-opencode-session` and a `job-harbor` user agent.
+- Use only models with acceptable retention for profile data; do not use `*-free` models.
+
+### Option C: Ollama (local, fully offline)
+
+Use Ollama with a model you already have installed:
 
 ```bash
-# Already installed ✅
 ollama run phi4-mini
 ```
 
 Configure `.env`:
 
-```
+```env
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=phi4-mini
 ```
@@ -133,15 +152,26 @@ Run with:
 python -m job_harbor run --llm ollama
 ```
 
-Other models you have installed: `qwen3:1.7b` (lighter), `qwen3:8b` (better quality), `deepseek-r1:7b`.
+Other models: `qwen3:1.7b` (lighter), `qwen3:8b` (better quality), `deepseek-r1:7b`.
 
-### Option C: No LLM (keyword matching only)
+### Option D: No LLM (keyword matching only)
 
-Just don't use the `--llm` flag. The keyword matcher (TF-IDF + cosine similarity) runs by default.
+Just don't use `--llm`, or pass `--llm none`. The keyword matcher runs by default.
 
 ```bash
 python -m job_harbor run
+python -m job_harbor run --llm none
 ```
+
+### Fallback, rate limits and cache
+
+- `--llm auto` (default when the flag is used without a value): Gemini → OpenCode Go → Ollama.
+- `--llm gemini`, `--llm opencode`, `--llm ollama`: force one provider.
+- 429/5xx/timeouts are retried with exponential backoff and jitter; `Retry-After` is respected.
+- Each model has a circuit breaker: after 3 consecutive retryable failures it is skipped for 15 minutes.
+- At most 25 jobs and 60 calls per run. Evaluations are cached by description + profile + model +
+  rubric for 30 days.
+- If every provider fails, the keyword score is preserved.
 
 ## Profile Configuration
 
@@ -175,12 +205,17 @@ seniority, location, salary and recency.
 # Basic run (keyword matching only, no LLM)
 python -m job_harbor run
 
-# Run with Gemini LLM matcher (default Gemini)
+# Full fallback chain: Gemini -> OpenCode Go -> Ollama
 python -m job_harbor run --llm
+python -m job_harbor run --llm auto
 
-# Run with specific backend
+# Force one backend
 python -m job_harbor run --llm gemini
+python -m job_harbor run --llm opencode
 python -m job_harbor run --llm ollama
+
+# Explicit keyword-only mode
+python -m job_harbor run --llm none
 
 # Show all stored jobs
 python -m job_harbor list
@@ -199,9 +234,12 @@ The workflow runs automatically Mon-Fri at 9 AM Chile time.
    - If it is public, no token is needed for checkout.
    - If it is private, add `GH_PAT` as a repository secret with read access to it.
 2. Go to your repo → Settings → Secrets and variables → Actions
-3. Add `GEMINI_API_KEY` as a repository secret (optional, needed only for LLM matching)
-4. Optionally add `GEMINI_MODEL` as a secret if you want a non-default model
-5. Set `JOB_HARBOR_REQUIRE_PROFILE=1` in the workflow and declare
+3. Add `GEMINI_API_KEY` as a repository secret (optional, needed only for Gemini matching)
+4. Optionally add `OPENCODE_API_KEY` for the OpenCode Go fallback
+5. Optionally add `GEMINI_MODELS` and `OPENCODE_GO_MODELS` to override the default chains
+6. Optionally set `LLM_MAX_JOBS`, `LLM_MIN_KEYWORD_SCORE`, `LLM_MAX_CALLS` and
+   `LLM_CACHE_TTL_DAYS`
+7. Set `JOB_HARBOR_REQUIRE_PROFILE=1` in the workflow and declare
    `JOB_HARBOR_EXPERIENCE_YEARS` explicitly for the private runner.
 
 ### Where do results go?

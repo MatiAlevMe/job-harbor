@@ -1,31 +1,62 @@
-"""LLM-based matcher using Gemini API (free tier) or local Ollama.
+"""LLM-based matcher.
 
-Evaluates jobs semantically against the user's profile and provides
-natural language reasoning for each match score.
+The matcher owns the rubric and the cache identity. Provider selection, retries,
+rate limiting and circuit breakers live in :mod:`job_harbor.providers`.
 """
 
-import os
+from __future__ import annotations
+
+import hashlib
 import json
-import re
-import time
 from typing import Optional
 
-from ..model import Profile, Job
+from ..model import Job, Profile
+from ..providers import LLMResult, build_chain
 
-try:
-    from google import genai
-    HAS_GEMINI = True
-except ImportError:
-    HAS_GEMINI = False
+RUBRIC_VERSION = "roleless-v1"
 
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+def _profile_hash(profile: Profile) -> str:
+    payload = {
+        "title": profile.title,
+        "skills": sorted(profile.skills),
+        "experience_years": profile.experience_years,
+        "education": profile.education,
+        "locations": profile.locations,
+        "raw_text": profile.raw_text,
+    }
+    encoded = json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _description_hash(job: Job) -> str:
+    payload = "\n".join(
+        [
+            job.title or "",
+            job.company or "",
+            job.location or "",
+            job.description or "",
+            "\n".join(job.requirements or []),
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 class LLMMatcher:
-    def __init__(self, profile: Profile, backend: str = "gemini"):
+    def __init__(
+        self,
+        profile: Profile,
+        backend: str = "auto",
+        *,
+        chain=None,
+        session_id: Optional[str] = None,
+    ):
         self.profile = profile
         self.backend = backend
+        self.chain = chain or build_chain(backend, session_id=session_id)
+        self.profile_hash = _profile_hash(profile)
 
     def _build_prompt(self, job: Job) -> str:
         raw = (self.profile.raw_text or "")[:3000]
@@ -112,76 +143,50 @@ Devuelve SOLO un JSON válido en este formato (sin markdown, sin explicación ad
   "reason": "explicación breve en español de por qué calza o no"
 }}"""
 
+    def evaluate(self, job: Job) -> Optional[LLMResult]:
+        """Evaluate a job with the configured provider chain."""
+        return self.chain.evaluate(self._build_prompt(job))
+
     def match(self, job: Job) -> tuple[float, str, list[str], list[str]]:
-        if self.backend == "ollama":
-            return self._match_ollama(job)
-        return self._match_gemini(job)
+        """Backward-compatible tuple interface."""
+        result = self.evaluate(job)
+        if result is None:
+            return (0.0, "LLM no disponible", [], [])
+        return (
+            result.score,
+            f"✨ IA: {result.reason}",
+            result.skills_match,
+            result.skills_gap,
+        )
 
-    def _match_gemini(self, job: Job) -> tuple[float, str, list[str], list[str]]:
-        if not HAS_GEMINI:
-            return self._fallback(job)
+    def cache_key(self, job: Job, model: str) -> str:
+        payload = "|".join(
+            [
+                _description_hash(job),
+                self.profile_hash,
+                model,
+                RUBRIC_VERSION,
+            ]
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-        api_key = os.environ.get("GEMINI_API_KEY", "")
-        if not api_key:
-            return self._fallback(job)
+    def cache_keys(self, job: Job) -> list[tuple[str, str]]:
+        """Return ``(model, cache_key)`` in provider order."""
+        return [
+            (model, self.cache_key(job, model))
+            for _, model in self.chain.model_names()
+        ]
 
-        for attempt in range(3):
-            try:
-                client = genai.Client(api_key=api_key)
-                response = client.models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=self._build_prompt(job),
-                )
-                text = response.text.strip()
-                text = text.replace("```json", "").replace("```", "").strip()
-                data = json.loads(text)
+    def description_hash(self, job: Job) -> str:
+        return _description_hash(job)
 
-                score = min(100, max(0, data.get("score", 0)))
-                skills_match = data.get("skills_match", [])
-                skills_gap = data.get("skills_gap", [])
-                reason = data.get("reason", "Evaluado por Gemini")
+    @property
+    def rubric_version(self) -> str:
+        return RUBRIC_VERSION
 
-                return score, f"✨ IA: {reason}", skills_match, skills_gap
+    def close(self) -> None:
+        self.chain.close()
 
-            except Exception as e:
-                estr = str(e)
-                is_quota = "429" in estr or "RESOURCE_EXHAUSTED" in estr or "quota" in estr.lower()
-                is_server_error = "500" in estr or "503" in estr or "INTERNAL" in estr or "unavailable" in estr.lower()
-                if (is_quota or is_server_error) and attempt < 2:
-                    m = re.search(r"retry in ([\d.]+)s", estr)
-                    delay = float(m.group(1)) + 2 if m else (60 if is_server_error else 45)
-                    tag = "server error" if is_server_error else "quota"
-                    print(f"  [dim]Gemini {tag}, retrying in {delay:.0f}s...[/dim]")
-                    time.sleep(delay)
-                    continue
-                print(f"  [dim]Gemini error: {e}[/dim]")
-                return self._fallback(job)
-
-        return self._fallback(job)
-
-    def _match_ollama(self, job: Job) -> tuple[float, str, list[str], list[str]]:
-        try:
-            import requests
-            base_url = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
-            model = os.environ.get("OLLAMA_MODEL", "phi4-mini")
-            response = requests.post(
-                f"{base_url}/api/generate",
-                json={"model": model, "prompt": self._build_prompt(job), "stream": False},
-                timeout=30,
-            )
-            text = response.json().get("response", "")
-            text = text.replace("```json", "").replace("```", "").strip()
-            data = json.loads(text)
-
-            score = min(100, max(0, data.get("score", 0)))
-            skills_match = data.get("skills_match", [])
-            skills_gap = data.get("skills_gap", [])
-            reason = data.get("reason", "Evaluado por Ollama")
-
-            return score, f"✨ IA: {reason}", skills_match, skills_gap
-
-        except Exception:
-            return self._fallback(job)
-
-    def _fallback(self, job: Job) -> tuple[float, str, list[str], list[str]]:
-        return (0.0, "LLM no disponible", [], [])
+    @property
+    def stats(self):
+        return self.chain.stats

@@ -5,6 +5,7 @@ import os
 import sys
 import argparse
 import re
+import uuid
 import yaml
 from pathlib import Path
 from typing import Optional
@@ -19,6 +20,13 @@ from .profile import load_profile
 from .scrapers import RemoteOKScraper, HimalayasScraper, RemotiveScraper, GetOnBoardScraper, VacantesDigitalesScraper, JoobleScraper, LinkedInScraper
 from .matcher import KeywordMatcher, LLMMatcher
 from . import db
+
+if sys.platform == "win32":
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
 
 console = Console()
 
@@ -104,6 +112,54 @@ def _apply_hard_filters(profile: Profile, config: dict):
                 db.update_job_score(job_row["url"], new_score, reason + filter_note)
 
 
+def _select_llm_candidates(
+    jobs: list[Job],
+    min_score: float,
+    max_jobs: int,
+    max_per_company: int = 3,
+) -> list[Job]:
+    """Pick current-run jobs for LLM refinement.
+
+    Only jobs from this run are eligible: old rows in ``jobs.db`` must not
+    consume the LLM budget. A small company cap keeps one employer from
+    occupying the whole batch.
+    """
+    if max_jobs <= 0:
+        return []
+
+    candidates = [job for job in jobs if job.match_score >= min_score]
+    candidates.sort(key=lambda item: item.match_score, reverse=True)
+
+    selected: list[Job] = []
+    seen_urls: set[str] = set()
+    per_company: dict[str, int] = {}
+
+    for job in candidates:
+        if job.url and job.url in seen_urls:
+            continue
+        company = (job.company or "sin-especificar").strip().lower()
+        if per_company.get(company, 0) >= max_per_company:
+            continue
+        selected.append(job)
+        if job.url:
+            seen_urls.add(job.url)
+        per_company[company] = per_company.get(company, 0) + 1
+        if len(selected) >= max_jobs:
+            break
+
+    return selected
+
+
+def _env_number(name: str, default, cast):
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return cast(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+
+
 def cmd_run(llm: Optional[str] = None):
     _load_dotenv()
     if not CONFIG_PATH.exists():
@@ -144,7 +200,6 @@ def cmd_run(llm: Optional[str] = None):
     status.update("[bold cyan]Matching with keywords...")
     kw_matcher = KeywordMatcher(profile)
 
-    new_jobs = 0
     for job in all_jobs:
         is_new = db.save_job(job)
         score, reason, skills_found, skills_missing = kw_matcher.match(job)
@@ -163,39 +218,89 @@ def cmd_run(llm: Optional[str] = None):
                 f"  [dim]skip re-score (thin desc): {job.title[:40]}[/dim]"
             )
 
-    if llm:
+    if llm and llm != "none":
         status.update("[bold cyan]Running LLM matcher...")
+        llm_matcher = None
         try:
-            llm_matcher = LLMMatcher(profile, backend=llm)
-            matched = db.get_matched_jobs(min_score=30)
-            for row in matched[:8]:
-                job = Job(
-                    title=row["title"],
-                    company=row["company"],
-                    location=row["location"],
-                    url=row["url"],
-                    description=row["description"] or "",
-                    source=row["source"] or "",
-                    salary_range=row["salary_range"],
-                    posted_date=row["posted_date"],
-                )
-                score, reason, sf, sg = llm_matcher.match(job)
-                # LLM fallback (API unavailable) — skip, don't touch existing score
-                if reason == "LLM no disponible":
+            session_id = (
+                f"ses_jobharbor_{datetime.datetime.now():%Y%m%d%H%M%S}_"
+                f"{uuid.uuid4().hex[:6]}"
+            )
+            llm_matcher = LLMMatcher(profile, backend=llm, session_id=session_id)
+            min_keyword = _env_number("LLM_MIN_KEYWORD_SCORE", 25.0, float)
+            max_jobs = _env_number("LLM_MAX_JOBS", 25, int)
+            candidates = _select_llm_candidates(
+                all_jobs, min_keyword, max_jobs
+            )
+
+            evaluated = 0
+            cached = 0
+            failed = 0
+            for job in candidates:
+                cached_row = None
+                for _model, cache_key in llm_matcher.cache_keys(job):
+                    cached_row = db.get_llm_evaluation(cache_key)
+                    if cached_row:
+                        break
+
+                if cached_row:
+                    db.update_job_score(
+                        job.url,
+                        cached_row["score"],
+                        cached_row.get("reason") or "",
+                    )
+                    cached += 1
+                    continue
+
+                result = llm_matcher.evaluate(job)
+                if result is None:
+                    failed += 1
                     console.print(
-                        f"  [dim]LLM skip (unavailable): {job.title[:40]}[/dim]"
+                        f"  [dim]LLM skip (sin proveedor): {job.title[:40]}[/dim]"
                     )
                     continue
-                # Trust the LLM score: it can both upgrade and downgrade jobs
-                # based on semantic analysis of the full description vs profile.
-                db.update_job_score(row["url"], score, reason)
+
+                reason = f"✨ IA: {result.reason}"
+                db.update_job_score(job.url, result.score, reason)
+                db.save_llm_evaluation(
+                    cache_key=llm_matcher.cache_key(job, result.model),
+                    description_hash=llm_matcher.description_hash(job),
+                    profile_hash=llm_matcher.profile_hash,
+                    model=result.model,
+                    rubric_version=llm_matcher.rubric_version,
+                    score=result.score,
+                    reason=reason,
+                    skills_match=result.skills_match,
+                    skills_gap=result.skills_gap,
+                    ttl_days=_env_number("LLM_CACHE_TTL_DAYS", 30, int),
+                )
+                evaluated += 1
+
+            stats = llm_matcher.stats
+            console.print(
+                f"  [green]LLM[/green] {evaluated} evaluadas, {cached} cacheadas, "
+                f"{failed} fallidas | llamadas {stats.calls}, "
+                f"errores {stats.failures}, omitidas {stats.skipped}"
+            )
+            if stats.models_used:
+                models = ", ".join(
+                    f"{model} x{count}"
+                    for model, count in stats.models_used.items()
+                )
+                console.print(f"  [dim]Modelos: {models}[/dim]")
         except Exception as e:
             console.print(f"  [red]LLM matcher error: {e}[/red]")
+        finally:
+            if llm_matcher is not None:
+                llm_matcher.close()
 
     _apply_hard_filters(profile, config)
-    db.log_run(len(all_jobs), new_jobs, llm_used=bool(llm))
-
     matched = db.get_matched_jobs(min_score=config["preferences"]["min_match_score"])
+    db.log_run(
+        len(all_jobs),
+        len(matched),
+        llm_used=bool(llm and llm != "none"),
+    )
 
     console.print(f"\n[bold]Job Harbor — {len(all_jobs)} ofertas analizadas | {len(matched)} relevantes[/bold]\n")
 
@@ -307,8 +412,16 @@ def cli():
     sub = parser.add_subparsers(dest="command", help="Comandos")
 
     run_parser = sub.add_parser("run", help="Ejecutar búsqueda y matching")
-    run_parser.add_argument("--llm", nargs="?", const="gemini", choices=["gemini", "ollama"],
-                           help="Usar LLM para matching semántico")
+    run_parser.add_argument(
+        "--llm",
+        nargs="?",
+        const="auto",
+        choices=["auto", "gemini", "opencode", "ollama", "none"],
+        help=(
+            "Usar LLM para matching semántico: auto (Gemini -> OpenCode -> "
+            "Ollama), gemini, opencode, ollama o none"
+        ),
+    )
 
     sub.add_parser("list", help="Listar ofertas almacenadas")
     sub.add_parser("history", help="Ver historial de ejecuciones")

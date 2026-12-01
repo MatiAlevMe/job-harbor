@@ -2,7 +2,7 @@
 
 > Encuentra las mejores ofertas de empleo tech alineadas a tu perfil profesional. Sin costo.
 
-Job Harbor lee tu perfil desde [`guia-laboral`](https://github.com/MatiAlevMe/guia-laboral), busca ofertas en múltiples fuentes (LinkedIn, GetOnBoard, RemoteOK, Himalayas, Remotive, VacantesDigitales, Jooble), las matchea usando keyword matching + LLM (Gemini API free tier), y te entrega un ranking de mejores oportunidades.
+Job Harbor lee tu perfil desde [`guia-laboral`](https://github.com/MatiAlevMe/guia-laboral), busca ofertas en múltiples fuentes (LinkedIn, GetOnBoard, RemoteOK, Himalayas, Remotive, VacantesDigitales, Jooble), las matchea con keyword matching + una cadena LLM con fallback (Gemini free tier → OpenCode Go → Ollama) y te entrega un ranking de mejores oportunidades.
 
 El perfil se describe por skills, experiencia, educación y ubicación. No usa roles objetivo ni
 variantes de resume por rol; los PDF de `dist/` son artefactos para personas y no son entrada del
@@ -12,7 +12,7 @@ matcher.
 
 ## Stack
 
-`Python` · `Requests` + `BeautifulSoup` · `SQLite` · `Gemini API` · `GitHub Actions`
+`Python` · `Requests` + `BeautifulSoup` · `SQLite` · `Gemini API` · `OpenCode Go` · `Ollama` · `GitHub Actions`
 
 ## Arquitectura
 
@@ -53,11 +53,12 @@ python -m job_harbor run
 2. Copia `.github/workflows/scrape.private-template.yml` a ese repo como `.github/workflows/scrape.yml`.
 3. En el repo privado: `Settings → Secrets and variables → Actions` y agrega:
    - `GEMINI_API_KEY` — de https://aistudio.google.com/apikey
+   - `OPENCODE_API_KEY` — clave de OpenCode Go para el fallback (opcional)
    - `JOOBLE_API_KEY` — de https://jooble.org/api/about
    - `GH_PAT` — Personal Access Token con acceso de lectura a `guia-laboral` (si el perfil es privado)
 4. Listo: corre automáticamente Lun–Vie 9:00 AM (Chile). También puedes dispararlo manualmente con `workflow_dispatch`.
 
-> 💡 El cron y la configuración ya vienen listos en el template. Solo necesitas el repo privado + los 3 secrets.
+> 💡 El cron y la configuración ya vienen listos en el template. Solo necesitas el repo privado y sus secrets.
 
 ## Fuentes de ofertas
 
@@ -68,6 +69,15 @@ python -m job_harbor run
 | `vacantesdigitales` | LATAM (API JSON) |
 | `remoteok` / `remotive` / `himalayas` | Global remoto |
 | `jooble` | Multi-país (API) |
+
+## Motor LLM
+
+- `--llm auto` (recomendado): Gemini free tier → OpenCode Go → Ollama.
+- `--llm gemini`, `--llm opencode`, `--llm ollama`: fuerza un proveedor.
+- `--llm none`: solo keywords.
+- Rate limit por host/proveedor, backoff exponencial con jitter, `Retry-After` y circuit breaker por modelo.
+- Máximo 25 ofertas y 60 llamadas por ejecución; caché de 30 días por descripción + perfil + modelo + rúbrica.
+- Si todos los proveedores fallan, se conserva el score keyword.
 
 ## Documentación
 
