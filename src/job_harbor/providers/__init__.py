@@ -18,9 +18,9 @@ from .ollama import OllamaProvider
 from .opencode_go import OpenCodeGoProvider
 
 DEFAULT_GEMINI_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-3.1-flash-lite",
     "gemini-2.5-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
 ]
 DEFAULT_OPENCODE_MODELS = [
     "deepseek-v4.1-flash",

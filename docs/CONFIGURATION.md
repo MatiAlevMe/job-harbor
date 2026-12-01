@@ -50,7 +50,7 @@ cp .env.example .env
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `GEMINI_API_KEY` | No* | API key for Gemini LLM matcher ([get one free](https://aistudio.google.com/apikey)) |
-| `GEMINI_MODELS` | No | Ordered Gemini fallback chain, comma-separated (default: `gemini-3.8-flash,gemini-3.1-flash-lite,gemini-2.5-flash`) |
+| `GEMINI_MODELS` | No | Ordered Gemini fallback chain, comma-separated (default: `gemini-2.5-flash,gemini-3.1-flash-lite,gemini-3.8-flash`) |
 | `GEMINI_MODEL` | No | Single Gemini model; used only when `GEMINI_MODELS` is unset |
 | `GEMINI_JSON_MODE` | No | `1` enables strict JSON mode; off by default for model compatibility |
 | `OPENCODE_API_KEY` | No* | OpenCode Go API key, used as the fallback after Gemini |
@@ -112,7 +112,7 @@ if it returns 429/5xx, a retired model or invalid JSON, the next one is used.
 
 ```env
 GEMINI_API_KEY=...
-GEMINI_MODELS=gemini-3.8-flash,gemini-3.1-flash-lite,gemini-2.5-flash
+GEMINI_MODELS=gemini-2.5-flash,gemini-3.1-flash-lite,gemini-3.8-flash
 ```
 
 `GEMINI_MODEL` remains supported for a single model. `gemini-2.0-flash-lite` is retired.
