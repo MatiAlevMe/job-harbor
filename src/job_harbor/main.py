@@ -18,6 +18,7 @@ from rich.markdown import Markdown
 from .model import Profile, Job
 from .profile import load_profile
 from .scrapers import RemoteOKScraper, HimalayasScraper, RemotiveScraper, GetOnBoardScraper, VacantesDigitalesScraper, JoobleScraper, LinkedInScraper
+from .scrapers.ats import ATSScraper, CompanyRegistryError, load_companies
 from .matcher import KeywordMatcher, LLMMatcher, dedupe_jobs
 from . import db
 
@@ -117,12 +118,16 @@ def _select_llm_candidates(
     min_score: float,
     max_jobs: int,
     max_per_company: int = 3,
+    watchlist: Optional[set[str]] = None,
+    watchlist_slots: int = 5,
 ) -> list[Job]:
     """Pick current-run jobs for LLM refinement.
 
     Only jobs from this run are eligible: old rows in ``jobs.db`` must not
     consume the LLM budget. A small company cap keeps one employer from
-    occupying the whole batch.
+    occupying the whole batch. Companies on the private watchlist get up to
+    ``watchlist_slots`` reserved places; this only changes who is reviewed, not
+    the score.
     """
     if max_jobs <= 0:
         return []
@@ -141,18 +146,34 @@ def _select_llm_candidates(
     seen_urls: set[str] = set()
     per_company: dict[str, int] = {}
 
-    for job in candidates:
+    def take(job: Job) -> bool:
         if job.url and job.url in seen_urls:
-            continue
+            return False
         company = (job.company or "sin-especificar").strip().lower()
         if per_company.get(company, 0) >= max_per_company:
-            continue
+            return False
         selected.append(job)
         if job.url:
             seen_urls.add(job.url)
         per_company[company] = per_company.get(company, 0) + 1
+        return True
+
+    watch_keys = {
+        name.strip().casefold() for name in (watchlist or set()) if name
+    }
+    if watch_keys and watchlist_slots > 0:
+        reserved = 0
+        for job in candidates:
+            if reserved >= watchlist_slots or len(selected) >= max_jobs:
+                break
+            if (job.company or "").strip().casefold() in watch_keys:
+                if take(job):
+                    reserved += 1
+
+    for job in candidates:
         if len(selected) >= max_jobs:
             break
+        take(job)
 
     return selected
 
@@ -219,6 +240,13 @@ def cmd_run(llm: Optional[str] = None):
         console.print(f"  Skills: {', '.join(profile.skills[:8])}...")
 
     status.update("[bold cyan]Scraping jobs...")
+    try:
+        companies = load_companies()
+    except CompanyRegistryError as exc:
+        console.print(f"  [red]Registro ATS inválido: {exc}[/red]")
+        raise
+    ats_scraper: Optional[ATSScraper] = None
+
     scrapers = [
         RemoteOKScraper(),
         HimalayasScraper(),
@@ -228,16 +256,32 @@ def cmd_run(llm: Optional[str] = None):
         JoobleScraper(),
         LinkedInScraper(),
     ]
+    if companies:
+        ats_scraper = ATSScraper(companies)
+        scrapers.append(ats_scraper)
+        console.print(
+            f"  [dim]ATS: {len(ats_scraper.companies)} empresas activas en el registro[/dim]"
+        )
 
     all_jobs = []
     for scraper in scrapers:
         try:
             status.update(f"[bold cyan]Scraping {scraper.name}...")
-            jobs = scraper.scrape(limit=20)
+            jobs = (
+                scraper.scrape()
+                if scraper is ats_scraper
+                else scraper.scrape(limit=20)
+            )
             all_jobs.extend(jobs)
             console.print(f"  [green]OK[/green] {scraper.name}: {len(jobs)} ofertas")
         except Exception as e:
             console.print(f"  [red]ERR[/red] {scraper.name}: {e}")
+
+    if ats_scraper and ats_scraper.failures:
+        for company, error in ats_scraper.failures:
+            console.print(
+                f"  [yellow]ATS[/yellow] {company.ats}/{company.slug}: {error}"
+            )
 
     raw_count = len(all_jobs)
     all_jobs = dedupe_jobs(all_jobs)
@@ -280,7 +324,10 @@ def cmd_run(llm: Optional[str] = None):
             min_keyword = _env_number("LLM_MIN_KEYWORD_SCORE", 25.0, float)
             max_jobs = _env_number("LLM_MAX_JOBS", 25, int)
             candidates = _select_llm_candidates(
-                all_jobs, min_keyword, max_jobs
+                all_jobs,
+                min_keyword,
+                max_jobs,
+                watchlist=ats_scraper.watchlist if ats_scraper else None,
             )
 
             evaluated = 0
