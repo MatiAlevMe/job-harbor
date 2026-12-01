@@ -1,0 +1,22 @@
+[
+  {
+    "id": "lever-1",
+    "text": "Software Engineer",
+    "hostedUrl": "https://jobs.lever.co/globex/lever-1",
+    "createdAt": 1796044800000,
+    "workplaceType": "remote",
+    "categories": {"location": "LATAM", "team": "Engineering", "commitment": "Full-time"},
+    "descriptionPlain": "Python services, SQL and testing.",
+    "additionalPlain": "Benefits: remote budget."
+  },
+  {
+    "id": "lever-2",
+    "text": "Data Engineer",
+    "hostedUrl": "https://jobs.lever.co/globex/lever-2",
+    "createdAt": 1795000000000,
+    "workplaceType": "hybrid",
+    "categories": {"location": "Santiago, Chile", "team": "Data", "commitment": "Full-time"},
+    "descriptionPlain": "Airflow, dbt and Python.",
+    "additionalPlain": ""
+  }
+]

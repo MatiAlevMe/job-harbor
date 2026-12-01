@@ -1,0 +1,48 @@
+# Registro de ejemplo con empresas FICTICIAS.
+#
+# El registro real es privado: copia este archivo a `config/companies.yaml`
+# (ignorado por Git) o apunta `JOB_HARBOR_COMPANIES_PATH` a tu propio archivo.
+#
+# Campos:
+#   name         Nombre visible de la empresa (no altera el score).
+#   ats          greenhouse | lever | ashby | workable | teamtailor
+#   slug         Identificador de la empresa en el ATS.
+#   priority     Orden de consulta y de log; no suma score.
+#   careers_url  Enlace informativo (opcional).
+#   watchlist    true reserva cupos del top LLM; no suma score.
+#   enabled      false omite la empresa sin borrar la entrada.
+
+companies:
+  - name: Acme
+    ats: greenhouse
+    slug: acme
+    priority: 1
+    careers_url: https://example.com/careers
+    watchlist: true
+    enabled: true
+
+  - name: Globex
+    ats: lever
+    slug: globex
+    priority: 2
+    careers_url: https://example.com/globex
+    watchlist: false
+    enabled: true
+
+  - name: Initech
+    ats: ashby
+    slug: initech
+    priority: 3
+    enabled: true
+
+  - name: Umbrella Labs
+    ats: workable
+    slug: umbrella
+    priority: 4
+    enabled: true
+
+  - name: Hooli
+    ats: teamtailor
+    slug: hooli
+    priority: 5
+    enabled: false

@@ -1,0 +1,38 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "id": "ashby-1",
+      "title": "Senior Backend Engineer",
+      "location": "Remote - Worldwide",
+      "isRemote": true,
+      "isListed": true,
+      "workplaceType": "Remote",
+      "jobUrl": "https://jobs.ashbyhq.com/initech/ashby-1",
+      "publishedAt": "2026-11-28T15:10:00.000+00:00",
+      "descriptionPlain": "Build Python APIs with FastAPI and PostgreSQL."
+    },
+    {
+      "id": "ashby-2",
+      "title": "Unlisted Role",
+      "location": "Remote",
+      "isRemote": true,
+      "isListed": false,
+      "workplaceType": "Remote",
+      "jobUrl": "https://jobs.ashbyhq.com/initech/ashby-2",
+      "publishedAt": "2026-11-01T00:00:00.000+00:00",
+      "descriptionPlain": "Should not be returned."
+    },
+    {
+      "id": "ashby-3",
+      "title": "QA Automation Engineer",
+      "location": "Europe",
+      "isRemote": true,
+      "isListed": true,
+      "workplaceType": "Remote",
+      "jobUrl": "https://jobs.ashbyhq.com/initech/ashby-3",
+      "publishedAt": "2026-11-10T09:00:00.000+00:00",
+      "descriptionPlain": "Pytest and Playwright."
+    }
+  ]
+}

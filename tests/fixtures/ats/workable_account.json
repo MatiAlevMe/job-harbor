@@ -1,0 +1,34 @@
+{
+  "name": "Umbrella Labs",
+  "description": "Anonymized fixture",
+  "jobs": [
+    {
+      "title": "Full Stack Developer",
+      "shortcode": "AAAA1111",
+      "url": "https://apply.workable.com/j/AAAA1111",
+      "published_on": "2026-11-27",
+      "telecommuting": true,
+      "department": "Engineering",
+      "city": "Santiago",
+      "state": "Region Metropolitana",
+      "country": "Chile",
+      "locations": [
+        {"country": "Chile", "countryCode": "CL", "city": "Santiago", "region": "Region Metropolitana", "hidden": false}
+      ],
+      "description": "<p>Django, React and PostgreSQL.</p>"
+    },
+    {
+      "title": "QA Analyst",
+      "shortcode": "BBBB2222",
+      "url": "https://apply.workable.com/j/BBBB2222",
+      "published_on": "2026-11-01",
+      "telecommuting": false,
+      "department": "Operations",
+      "city": "Athens",
+      "state": "Attica",
+      "country": "Greece",
+      "locations": [],
+      "description": "<p>On-site role.</p>"
+    }
+  ]
+}

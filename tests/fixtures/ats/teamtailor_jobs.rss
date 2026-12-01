@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:tt="https://teamtailor.com/locations">
+  <channel>
+    <title>Umbrella Labs</title>
+    <description>Anonymized fixture</description>
+    <link>https://umbrella.teamtailor.com/jobs</link>
+    <item>
+      <title>Senior Data Engineer</title>
+      <description>&lt;p&gt;Python, SQL and dbt pipelines.&lt;/p&gt;</description>
+      <link>https://career.umbrella.example/jobs/1-senior-data-engineer</link>
+      <remoteStatus>remote</remoteStatus>
+      <guid>fixture-1</guid>
+      <pubDate>Mon, 30 Nov 2026 16:13:30 +0100</pubDate>
+      <tt:locations>
+        <tt:location>
+          <tt:name></tt:name>
+          <tt:city>Santiago</tt:city>
+          <tt:country>Chile</tt:country>
+        </tt:location>
+      </tt:locations>
+    </item>
+    <item>
+      <title>QA Engineer</title>
+      <description>&lt;p&gt;On-site quality role.&lt;/p&gt;</description>
+      <link>https://career.umbrella.example/jobs/2-qa-engineer</link>
+      <remoteStatus>none</remoteStatus>
+      <guid>fixture-2</guid>
+      <pubDate>Mon, 24 Nov 2026 10:00:00 +0100</pubDate>
+      <tt:locations>
+        <tt:location>
+          <tt:name></tt:name>
+          <tt:city>Malmö</tt:city>
+          <tt:country>Sweden</tt:country>
+        </tt:location>
+      </tt:locations>
+    </item>
+    <item>
+      <title></title>
+      <description>Broken entry without title or link.</description>
+      <link></link>
+      <remoteStatus>none</remoteStatus>
+    </item>
+  </channel>
+</rss>
