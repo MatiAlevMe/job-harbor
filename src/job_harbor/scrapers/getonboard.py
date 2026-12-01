@@ -4,8 +4,6 @@ import re
 import xml.etree.ElementTree as ET
 from typing import Optional
 
-import requests
-
 from .base import Scraper
 from ..model import Job
 
@@ -43,7 +41,8 @@ class GetOnBoardScraper(Scraper):
         jobs: list[Job] = []
 
         try:
-            resp = requests.get(
+            response = self.http.request(
+                "GET",
                 RSS_URL,
                 headers={
                     "User-Agent": (
@@ -52,11 +51,9 @@ class GetOnBoardScraper(Scraper):
                         "Chrome/131.0.0.0 Safari/537.36"
                     ),
                 },
-                timeout=20,
             )
-            resp.raise_for_status()
 
-            root = ET.fromstring(resp.content)
+            root = ET.fromstring(response.content)
             for job_elem in root.findall("job"):
                 if len(jobs) >= limit:
                     break

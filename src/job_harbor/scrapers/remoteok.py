@@ -1,7 +1,6 @@
 """RemoteOK scraper — uses the official JSON API (no Playwright)."""
 
 import re
-import requests
 from typing import Optional
 
 from .base import Scraper
@@ -85,15 +84,13 @@ class RemoteOKScraper(Scraper):
         jobs: list[Job] = []
 
         try:
-            resp = requests.get(API_URL, headers={
+            data = self.http.get_json(API_URL, headers={
                 "User-Agent": (
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/131.0.0.0 Safari/537.36"
                 ),
-            }, timeout=20)
-            resp.raise_for_status()
-            data = resp.json()
+            })
         except Exception:
             return jobs
 

@@ -1,7 +1,6 @@
 """Himalayas.app scraper — uses the public JSON API (no auth required)."""
 
 import re
-import requests
 from typing import Optional
 
 from .base import Scraper
@@ -30,7 +29,7 @@ class HimalayasScraper(Scraper):
 
         try:
             while len(jobs) < limit:
-                resp = requests.get(
+                data = self.http.get_json(
                     API_URL,
                     params={"limit": 50, "offset": page * 50},
                     headers={
@@ -40,10 +39,7 @@ class HimalayasScraper(Scraper):
                             "Chrome/131.0.0.0 Safari/537.36"
                         ),
                     },
-                    timeout=20,
                 )
-                resp.raise_for_status()
-                data = resp.json()
                 raw = data.get("jobs", [])
                 if not raw:
                     break

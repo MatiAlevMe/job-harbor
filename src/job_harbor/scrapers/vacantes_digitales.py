@@ -3,8 +3,6 @@
 import re
 from typing import Optional
 
-import requests
-
 from .base import Scraper
 from ..model import Job
 
@@ -22,7 +20,7 @@ class VacantesDigitalesScraper(Scraper):
 
         try:
             while len(jobs) < limit:
-                resp = requests.get(
+                data = self.http.get_json(
                     API_URL,
                     params={"page": page, "limit": 20},
                     headers={
@@ -32,10 +30,7 @@ class VacantesDigitalesScraper(Scraper):
                             "Chrome/131.0.0.0 Safari/537.36"
                         ),
                     },
-                    timeout=20,
                 )
-                resp.raise_for_status()
-                data = resp.json()
                 raw = data.get("data", [])
                 if not raw:
                     break

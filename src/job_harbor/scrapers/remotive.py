@@ -3,8 +3,6 @@
 import re
 from typing import Optional
 
-import requests
-
 from .base import Scraper
 from ..model import Job
 
@@ -38,7 +36,7 @@ class RemotiveScraper(Scraper):
 
         try:
             params = {"limit": 100}
-            resp = requests.get(
+            data = self.http.get_json(
                 API_URL,
                 params=params,
                 headers={
@@ -48,10 +46,7 @@ class RemotiveScraper(Scraper):
                         "Chrome/131.0.0.0 Safari/537.36"
                     ),
                 },
-                timeout=20,
             )
-            resp.raise_for_status()
-            data = resp.json()
             raw = data.get("jobs", [])
 
             for entry in raw:

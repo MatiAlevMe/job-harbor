@@ -4,8 +4,6 @@ import os
 import re
 from typing import Optional
 
-import requests
-
 from .base import Scraper
 from ..model import Job
 
@@ -48,13 +46,10 @@ class JoobleScraper(Scraper):
             if len(jobs) >= limit:
                 break
             try:
-                resp = requests.post(
+                data = self.http.post_json(
                     API_URL.format(api_key),
-                    json={"keywords": q, "location": ""},
-                    timeout=20,
+                    {"keywords": q, "location": ""},
                 )
-                resp.raise_for_status()
-                data = resp.json()
                 raw = data.get("jobs", [])
 
                 collected = 0
