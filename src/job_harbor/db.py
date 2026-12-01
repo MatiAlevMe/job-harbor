@@ -20,6 +20,13 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict) -> None:
+    existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+    for name, definition in columns.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+
 def init_db():
     conn = get_connection()
     conn.execute("""
@@ -66,6 +73,16 @@ def init_db():
             expires_at TEXT NOT NULL
         )
     """)
+    _ensure_columns(
+        conn,
+        "jobs",
+        {
+            "eligible": "INTEGER DEFAULT 1",
+            "eligibility_reason": "TEXT",
+            "score_breakdown": "TEXT",
+            "llm_score": "REAL",
+        },
+    )
     conn.commit()
     conn.close()
 
@@ -77,14 +94,18 @@ def save_job(job: Job) -> bool:
             INSERT OR IGNORE INTO jobs
                 (title, company, location, remote, url, description,
                  requirements, source, salary_range, posted_date,
-                 match_score, match_reason)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 match_score, match_reason, eligible, eligibility_reason,
+                 score_breakdown)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             job.title, job.company, job.location, int(job.remote),
             job.url, job.description,
             "\n".join(job.requirements) if job.requirements else "",
             job.source, job.salary_range, job.posted_date,
-            job.match_score, job.match_reason,
+            job.match_score, job.match_reason, int(job.eligible),
+            job.eligibility_reason,
+            json.dumps(job.score_breakdown, ensure_ascii=False)
+            if job.score_breakdown else "",
         ))
         conn.commit()
         return conn.total_changes > 0
@@ -92,15 +113,52 @@ def save_job(job: Job) -> bool:
         conn.close()
 
 
-def update_job_score(url: str, score: float, reason: str = ""):
+def update_job_score(
+    url: str,
+    score: float,
+    reason: str = "",
+    *,
+    eligible: Optional[bool] = None,
+    eligibility_reason: Optional[str] = None,
+    score_breakdown: Optional[dict] = None,
+    llm_score: Optional[float] = None,
+):
+    fields = [
+        "match_score = ?",
+        "match_reason = ?",
+        "updated_at = datetime('now')",
+    ]
+    params: list = [score, reason]
+
+    if eligible is not None:
+        fields.append("eligible = ?")
+        params.append(int(eligible))
+    if eligibility_reason is not None:
+        fields.append("eligibility_reason = ?")
+        params.append(eligibility_reason)
+    if score_breakdown is not None:
+        fields.append("score_breakdown = ?")
+        params.append(json.dumps(score_breakdown, ensure_ascii=False))
+    if llm_score is not None:
+        fields.append("llm_score = ?")
+        params.append(float(llm_score))
+
+    params.append(url)
     conn = get_connection()
     try:
-        conn.execute("""
-            UPDATE jobs SET match_score = ?, match_reason = ?,
-                            updated_at = datetime('now')
-            WHERE url = ?
-        """, (score, reason, url))
+        conn.execute(
+            f"UPDATE jobs SET {', '.join(fields)} WHERE url = ?", params
+        )
         conn.commit()
+    finally:
+        conn.close()
+
+
+def get_job(url: str) -> Optional[dict]:
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
+        return dict(row) if row else None
     finally:
         conn.close()
 

@@ -14,6 +14,9 @@ class Profile:
     locations: list[str] = field(default_factory=list)
     languages: list[str] = field(default_factory=list)
     raw_text: str = ""
+    project_stacks: dict[str, list[str]] = field(default_factory=dict)
+    evidence: list[str] = field(default_factory=list)
+    profile_hash: str = ""
 
 
 @dataclass
@@ -32,3 +35,7 @@ class Job:
     match_reason: str = ""
     skill_matches: list[str] = field(default_factory=list)
     skill_gaps: list[str] = field(default_factory=list)
+    candidate_score: float = 0.0
+    eligible: bool = True
+    eligibility_reason: str = ""
+    score_breakdown: dict = field(default_factory=dict)

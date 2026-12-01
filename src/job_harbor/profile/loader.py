@@ -4,6 +4,7 @@ The profile is described by skills, experience, education, location and
 evidence. It does not depend on target roles or role-specific resume variants.
 """
 
+import hashlib
 import os
 import re
 from typing import Optional
@@ -82,6 +83,43 @@ CORE_SKILLS_ORDERED = sorted(
     key=lambda item: (-len(item[0]), item[0]),
 )
 
+# Generic table labels and section words that must not become skills.
+NON_SKILL_TERMS = {
+    "Alcance",
+    "Autoría",
+    "Capa",
+    "Características",
+    "Categoría",
+    "Componente",
+    "Deploy",
+    "Desarrollo",
+    "Endpoint",
+    "Enlace",
+    "Estado",
+    "Evento",
+    "Fase",
+    "Herramienta",
+    "Mitigación",
+    "Modelo",
+    "Módulos",
+    "Nota",
+    "Package",
+    "Presentación",
+    "Repositorio",
+    "Repositorios",
+    "Riesgo",
+    "Servicio",
+    "Stack",
+    "Tecnología",
+    "Tipo",
+    "Uso",
+    "Video Demo",
+    "XP",
+    "RPG",
+    "SDK",
+}
+NON_SKILL_TERMS_LOWER = {term.lower() for term in NON_SKILL_TERMS}
+
 TECH_KEYWORDS = {
     "js", "ts", "py", "rb", "go", "rs", "vue",
     "api", "sdk", "cli", "ui", "ux", "db", "sql",
@@ -142,6 +180,8 @@ def _looks_like_tech(term: str) -> bool:
 
 def _canonical_skill(term: str) -> Optional[str]:
     term_lower = term.lower()
+    if term_lower in NON_SKILL_TERMS_LOWER:
+        return None
     if term_lower in CORE_SKILLS_LOWER:
         return CORE_SKILLS_LOWER[term_lower]
 
@@ -161,6 +201,87 @@ def _split_skill_values(value: str) -> list[str]:
     return [part.strip(" .;,") for part in parts if part.strip(" .;,")]
 
 
+PROJECT_IGNORED_SECTIONS = {
+    "Índice",
+    "Indice",
+    "Resumen",
+    "Resumen Visual",
+}
+
+
+def _split_stack_values(value: str) -> list[str]:
+    # Project tables mix commas, colons and ampersands in one cell.
+    normalized = value.replace(":", ",").replace("&", ",")
+    return _split_skill_values(normalized)
+
+
+def _split_project_blocks(text: str) -> dict[str, str]:
+    blocks: dict[str, str] = {}
+    current: Optional[str] = None
+    lines: list[str] = []
+
+    for line in text.splitlines():
+        match = re.match(r"^##\s+(.+?)\s*$", line)
+        if match:
+            if current:
+                blocks[current] = "\n".join(lines)
+            current = match.group(1).strip()
+            lines = []
+        elif current is not None:
+            lines.append(line)
+
+    if current:
+        blocks[current] = "\n".join(lines)
+    return blocks
+
+
+def _parse_project_table(block: str) -> list[str]:
+    skills = set()
+    in_table = False
+    for line in block.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            in_table = False
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        if not in_table:
+            in_table = True
+            continue  # table header
+        if all(set(cell) <= set("-: ") for cell in cells):
+            continue
+
+        value = cells[1]
+        if value.lower().startswith(("http://", "https://", "www.")):
+            continue
+        value = re.sub(r"\*\*|`|\[|\]\([^)]*\)", "", value)
+        for part in _split_stack_values(value):
+            canonical = _canonical_skill(_strip_version(part))
+            if canonical:
+                skills.add(canonical)
+    return sorted(skills)
+
+
+def _extract_project_stacks(
+    text: str,
+) -> tuple[dict[str, list[str]], list[str]]:
+    if not text:
+        return {}, []
+
+    stacks: dict[str, list[str]] = {}
+    evidence: list[str] = []
+    for project, block in _split_project_blocks(text).items():
+        if project in PROJECT_IGNORED_SECTIONS:
+            continue
+        skills = _parse_project_table(block)
+        if not skills:
+            continue
+        stacks[project] = skills
+        evidence.append(f"{project}: {', '.join(skills[:6])}")
+    return stacks, evidence
+
+
 def _extract_named_section(text: str, section_name: str) -> str:
     pattern = rf"^(?:==|##)\s*{re.escape(section_name)}\s*$"
     match = re.search(pattern, text, re.MULTILINE | re.IGNORECASE)
@@ -173,7 +294,11 @@ def _extract_named_section(text: str, section_name: str) -> str:
     return text[start:end]
 
 
-def _extract_skills(cv_text: str, resume_text: str) -> list[str]:
+def _extract_skills(
+    cv_text: str,
+    resume_text: str,
+    project_stacks: Optional[dict[str, list[str]]] = None,
+) -> list[str]:
     skills = set()
     patterns = [
         r"_Especialidades_: (.+)",
@@ -201,6 +326,9 @@ def _extract_skills(cv_text: str, resume_text: str) -> list[str]:
                 canonical = _canonical_skill(_strip_version(part))
                 if canonical:
                     skills.add(canonical)
+
+    for project_skills in (project_stacks or {}).values():
+        skills.update(project_skills)
 
     if not skills:
         return ["Python", "Ruby on Rails", "JavaScript", "SQL", "Selenium"]
@@ -335,6 +463,8 @@ def load_profile(
 
     cv_text = _read(cv_path) if os.path.isfile(cv_path) else ""
     resume_text = _read(resume_path) if os.path.isfile(resume_path) else ""
+    stacks_path = os.path.join(repo_path, "docs", "project-stacks.md")
+    stacks_text = _read(stacks_path) if os.path.isfile(stacks_path) else ""
 
     if not cv_text and not resume_text:
         if must_exist:
@@ -343,13 +473,17 @@ def load_profile(
             )
         return _default_profile()
 
+    project_stacks, evidence = _extract_project_stacks(stacks_text)
     text = cv_text + "\n" + resume_text
     experience_years = _get_experience_years()
+    profile_hash = hashlib.sha256(
+        (cv_text + "\0" + resume_text + "\0" + stacks_text).encode("utf-8")
+    ).hexdigest()
 
     return Profile(
         name=_extract_name(text) or "Candidato",
         title=_extract_title(text),
-        skills=_extract_skills(cv_text, resume_text),
+        skills=_extract_skills(cv_text, resume_text, project_stacks),
         experience_years=experience_years,
         seniority_level=_calc_seniority_level(experience_years),
         education=_extract_education(text),
@@ -357,4 +491,7 @@ def load_profile(
         locations=_locations(text),
         languages=["Spanish", "English C2"],
         raw_text=resume_text,
+        project_stacks=project_stacks,
+        evidence=evidence,
+        profile_hash=profile_hash,
     )

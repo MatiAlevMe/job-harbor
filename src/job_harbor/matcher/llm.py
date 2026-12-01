@@ -13,10 +13,12 @@ from typing import Optional
 from ..model import Job, Profile
 from ..providers import LLMResult, build_chain
 
-RUBRIC_VERSION = "roleless-v1"
+RUBRIC_VERSION = "roleless-v2"
 
 
 def _profile_hash(profile: Profile) -> str:
+    if profile.profile_hash:
+        return profile.profile_hash
     payload = {
         "title": profile.title,
         "skills": sorted(profile.skills),
@@ -24,6 +26,8 @@ def _profile_hash(profile: Profile) -> str:
         "education": profile.education,
         "locations": profile.locations,
         "raw_text": profile.raw_text,
+        "project_stacks": profile.project_stacks,
+        "evidence": profile.evidence,
     }
     encoded = json.dumps(
         payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
@@ -62,6 +66,10 @@ class LLMMatcher:
         raw = (self.profile.raw_text or "")[:3000]
         exp_years = self.profile.experience_years
         exp_text = f"{exp_years:g}" if exp_years > 0 else "no declarada"
+        evidence_text = (
+            "\n".join(f"- {item}" for item in self.profile.evidence[:8])
+            or "Sin evidencia adicional."
+        )
 
         if exp_years > 0:
             experience_rules = f"""1. Si la oferta requiere más experiencia de la que tiene el candidato:
@@ -90,6 +98,9 @@ class LLMMatcher:
 - Años de experiencia: {exp_text}
 - Educación: {self.profile.education}
 - Ubicaciones preferidas: {', '.join(self.profile.locations)}
+
+## Evidencia de proyectos
+{evidence_text}
 
 ## Experiencia completa del candidato (Resume)
 {raw}

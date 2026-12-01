@@ -1,11 +1,15 @@
-"""Keyword-based matcher with word-boundary matching and continuous scoring."""
+"""Keyword matcher with eligibility, real gaps and a composite score."""
+
+from __future__ import annotations
 
 import datetime
 import re
+from dataclasses import dataclass, field
 from typing import Optional
 
-from ..model import Profile, Job
-
+from ..model import Job, Profile
+from .eligibility import Eligibility, assess_eligibility
+from .skills import SkillAssessment, assess_skills, requirements_text
 
 SENIOR_PATTERNS = [
     (re.compile(r"\bsenior\b", re.IGNORECASE), 20),
@@ -22,65 +26,57 @@ SENIOR_PATTERNS = [
     (re.compile(r"\bexpert\b", re.IGNORECASE), 20),
 ]
 
-EXP_RE = re.compile(r"(\d+)\+?\s*(?:year|yr|año)s?\s*(?:of\s+)?(?:exp|experience)?", re.IGNORECASE)
-
-EXP_REQUIREMENT_RE = re.compile(
-    r"(?:requiere|requires?|necesita|busca|senior|staff|lead|princip"
-    r"\s+?(?:des|titular|te)?|5\+?\s*(?:años?|years?))\b",
+EXP_RE = re.compile(
+    r"(?<![\d.])(\d+)\+?\s*(?:year|yr|año)s?\s*(?:of\s+)?"
+    r"(?:exp|experience|experiencia)?",
     re.IGNORECASE,
 )
 
-PROFILE_SENIORITY_RE = re.compile(
-    r"\b(junior|jr\.?|trainee|entry|graduate|associate|inicial|junior)\b",
+JUNIOR_RE = re.compile(
+    r"\b(?:junior|jr\.?|trainee|entry|graduate|associate|inicial)\b",
     re.IGNORECASE,
 )
 
-JUNIOR_RE = re.compile(r"\b(?:junior|jr\.?|trainee|entry|graduate|associate)\b", re.IGNORECASE)
 
-EXP_RE = re.compile(r"(\d+)\+?\s*(?:year|yr|año)s?\s*(?:of\s+)?(?:exp|experience)?", re.IGNORECASE)
+@dataclass
+class ScoreBreakdown:
+    score: float
+    technical: float
+    seniority: float
+    modality: float
+    compensation: float
+    recency: float
+    eligible: bool
+    eligibility_reason: str
+    work_mode: str
+    remote_scope: str
+    skills_found: list[str] = field(default_factory=list)
+    skills_gap: list[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
+    required_years: int = 0
+    reason: str = ""
 
-LOCATION_COUNTRY_RE = re.compile(
-    r"\b(?:"
-    # English / native names
-    r"usa|u\.s\.a\.?|united states(?: of america)?|estados unidos|"
-    r"uk|u\.k\.|united kingdom|great britain|reino unido|"
-    r"germany|deutschland|alemania|france|francia|spain|españa|italy|italia|"
-    r"netherlands|holland|"
-    r"portugal|belgium|austria|switzerland|sweden|norway|denmark|finland|"
-    r"ireland|poland|polonia|czech(?:ia| republic)?|hungary|romania|bulgaria|croatia|"
-    r"slovakia|slovenia|greece|turkey|turquía|ukraine|russia|rusia|luxembourg|"
-    r"malta|cyprus|iceland|"
-    r"canada|mexico|méxico|brazil|brasil|"
-    r"australia|japan|japón|singapore|india|china|south\s+korea|taiwan|"
-    r"vietnam|thailand|indonesia|philippines|malaysia|"
-    r"israel|uae|united\s+arab\s+emirates|saudi\s+arabia|qatar|"
-    r"new\s+zealand|"
-    r"south\s+africa|nigeria|kenya|egypt|egipto|morocco|marruecos"
-    r")\b", re.IGNORECASE
-)
-
-GEO_RESTRICTION_RE = re.compile(
-    r"\b(?:"
-    r"must\s+be\s+(?:located|based|resident|domiciled|living)\s+(?:in|within)|"
-    r"authorized\s+to\s+work|work\s+authorization|"
-    r"citizenship\s+required|permanent\s+resident|"
-    r"only\s+(?:for|in|from|open\s+to)\s+(?:residents|candidates|citizens|people|applicants)?|"
-    r"limited\s+to|restricted\s+to|"
-    r"requires\s+(?:being|living|working|residing)\s+(?:in|within)|"
-    r"not\s+(?:open\s+to|available\s+(?:for|to))\s+(?:international|candidates?\s+(?:from|outside))|"
-    r"us\s+(?:only|based)\b|united\s+states\s+(?:only|based)\b|usa\s+(?:only|based)\b|"
-    r"(?:est|pst|cst|mst|eastern|pacific|central|mountain)\s+time\b"
-    r")\b", re.IGNORECASE
-)
+    def as_dict(self) -> dict:
+        return {
+            "technical": self.technical,
+            "seniority": self.seniority,
+            "modality": self.modality,
+            "compensation": self.compensation,
+            "recency": self.recency,
+            "eligible": self.eligible,
+            "eligibility_reason": self.eligibility_reason,
+            "work_mode": self.work_mode,
+            "remote_scope": self.remote_scope,
+            "skills_found": self.skills_found,
+            "skills_gap": self.skills_gap,
+            "evidence": self.evidence,
+            "required_years": self.required_years,
+        }
 
 
-def _word_boundary(term: str) -> str:
-    return r"(?<![a-záéíóúñüç])" + re.escape(term) + r"(?![a-záéíóúñüç])"
-
-SALARY_K_RE = re.compile(r"(\d+)(?:\.?\d*)?k", re.IGNORECASE)
-
-
-def _parse_salary_to_monthly_usd(salary_range: Optional[str]) -> Optional[float]:
+def _parse_salary_to_monthly_usd(
+    salary_range: Optional[str],
+) -> Optional[float]:
     if not salary_range:
         return None
     text = salary_range.strip()
@@ -88,10 +84,11 @@ def _parse_salary_to_monthly_usd(salary_range: Optional[str]) -> Optional[float]
         return None
 
     text_lower = text.lower()
-
     is_clp = bool(re.search(r"clp", text_lower))
     is_hourly = bool(re.search(r"(?:/hr|/hour|por hora|/h\b)", text_lower))
-    is_yearly = bool(re.search(r"(?:/yr|/year|/año|anual|per year|per annum|/a\b)", text_lower))
+    is_yearly = bool(
+        re.search(r"(?:/yr|/year|/año|anual|per year|per annum|/a\b)", text_lower)
+    )
 
     all_nums = []
     for token in re.findall(r"\d[\d,]*(?:\.\d+)?k?", text_lower):
@@ -125,235 +122,171 @@ def _parse_salary_to_monthly_usd(salary_range: Optional[str]) -> Optional[float]
     return round(monthly, 0)
 
 
-def _calc_salary_bonus(salary_range: Optional[str]) -> int:
+def _compensation_score(salary_range: Optional[str]) -> float:
     monthly = _parse_salary_to_monthly_usd(salary_range)
     if monthly is None:
-        return 0
+        return 50.0
     if monthly >= 3000:
-        return 8
+        return 100.0
     if monthly >= 2000:
-        return 5
+        return 80.0
     if monthly >= 1000:
-        return 3
-    return 0
+        return 65.0
+    return 40.0
 
 
-def _calc_recency_bonus(posted_date: Optional[str]) -> tuple[int, int]:
+def _recency_score(posted_date: Optional[str]) -> float:
     if not posted_date:
-        return 0, 999
+        return 50.0
     try:
-        dt = datetime.datetime.strptime(posted_date[:10], "%Y-%m-%d")
+        dt = datetime.datetime.strptime(str(posted_date)[:10], "%Y-%m-%d")
         days_ago = (datetime.datetime.now() - dt).days
     except (ValueError, TypeError):
-        return 0, 999
+        return 50.0
     if days_ago <= 3:
-        return 10, days_ago
+        return 100.0
     if days_ago <= 7:
-        return 5, days_ago
+        return 80.0
     if days_ago <= 14:
-        return 3, days_ago
-    return 0, days_ago
+        return 65.0
+    return 40.0
+
+
+def _required_years(job: Job) -> int:
+    text = f"{job.title or ''}\n{requirements_text(job)}"
+    matches = [int(match.group(1)) for match in EXP_RE.finditer(text)]
+    return max(matches) if matches else 0
 
 
 class KeywordMatcher:
+    WEIGHTS = {
+        "technical": 0.40,
+        "seniority": 0.20,
+        "modality": 0.20,
+        "compensation": 0.10,
+        "recency": 0.10,
+    }
+
     def __init__(self, profile: Profile):
         self.profile = profile
 
-    @staticmethod
-    def _calc_location_tier(job: Job) -> tuple[int, str]:
-        job_loc = (job.location or "").lower()
-        search_text = f"{job.title} {job.company} {job.description} {job_loc}".lower()
+    def _seniority_fit(self, job: Job, required_years: int) -> tuple[float, list[str]]:
+        title_lower = (job.title or "").lower()
+        req_text = requirements_text(job)
+        tags: list[str] = []
+        penalty = 0
 
-        is_remote = job.remote or bool(re.search(r"\b(?:remote|remoto|worldwide|anywhere)\b", job_loc))
-        is_hybrid = bool(re.search(r"\b(?:h[ií]brido|hibrido|hybrid|mixed)\b", search_text))
-        if not is_hybrid:
-            has_presencial = bool(re.search(r"\bpresencial\b", job_loc))
-            has_remoto_word = bool(re.search(r"\bremoto\b", job_loc))
-            is_hybrid = has_presencial and has_remoto_word
-
-        in_valpo = bool(re.search(r"\b(?:reñaca|viña\s*del\s*mar|valpara[íi]so)\b", search_text))
-        in_santiago = bool(re.search(r"\bsantiago\b", search_text))
-        in_chile = bool(re.search(r"\bchile\b", search_text))
-
-        geo_restricted = bool(LOCATION_COUNTRY_RE.search(job_loc))
-        if not geo_restricted:
-            geo_restricted = bool(LOCATION_COUNTRY_RE.search(search_text))
-        if not geo_restricted:
-            geo_restricted = bool(GEO_RESTRICTION_RE.search(search_text))
-
-        if is_hybrid:
-            if in_valpo:
-                return 10, "Híbrido Valparaíso"
-            if in_santiago:
-                return 5, "Híbrido Santiago"
-            if in_chile:
-                return 1, "Híbrido Chile"
-            return 5, "Híbrido"
-        if is_remote:
-            if in_chile:
-                return 13, "Remoto Chile"
-            if not geo_restricted:
-                return 15, "Remoto Mundial"
-            return 5, "Remoto Restringido"
-        if in_valpo:
-            return 8, "Presencial Valparaíso"
-        if in_santiago:
-            return 3, "Presencial Santiago"
-        if in_chile:
-            return -2, "Presencial Chile"
-        if geo_restricted:
-            return -15, "Restringido"
-        return 0, "Sin match"
-
-    def match(self, job: Job) -> tuple[float, str, list[str], list[str]]:
-        job_text = f"{job.title} {job.company} {job.description}".lower()
-        reqs_text = (job.requirements or "").lower()
-        is_remote_job = job.remote or bool(
-            re.search(r"\b(?:remote|remoto|worldwide|anywhere)\b", (job.location or "").lower())
-        )
-
-        skills_found = []
-        skills_missing = []
-
-        for skill in self.profile.skills:
-            skill_lower = skill.lower()
-            pattern = _word_boundary(skill_lower)
-            if re.search(pattern, job_text) or re.search(pattern, reqs_text):
-                skills_found.append(skill)
-            else:
-                skills_missing.append(skill)
-
-        # --- Seniority detection ---
-        title_lower = job.title.lower()
-
-        seniority_penalty = 0
-        has_senior_title = False
-        has_exp_gap = False
-        has_exp_ratio = False
-        has_desc_seniority = False
-        has_presencial_penalty = False
-
-        for ptn, penalty in SENIOR_PATTERNS:
-            if ptn.search(title_lower):
-                seniority_penalty = penalty
-                has_senior_title = True
+        for pattern, value in SENIOR_PATTERNS:
+            if pattern.search(title_lower):
+                penalty += value
+                tags.append(f"+Senior({value})")
                 break
 
-        # Experience requirement in description (title + description + requirements)
-        seniority_in_desc = bool(EXP_REQUIREMENT_RE.search(job_text))
-
-        exp_gap_penalty = 0
-        exp_ratio_penalty = 0
-        exp_match = EXP_RE.search(job_text)
-        required_years = int(exp_match.group(1)) if exp_match else 0
         if required_years > 0 and self.profile.experience_years > 0:
             gap = required_years - self.profile.experience_years
             if gap > 0:
-                has_exp_gap = True
                 if gap <= 1:
-                    exp_gap_penalty = 3
+                    gap_penalty = 3
                 elif gap <= 2:
-                    exp_gap_penalty = 6
+                    gap_penalty = 6
                 elif gap <= 3:
-                    exp_gap_penalty = 12
+                    gap_penalty = 12
                 elif gap <= 5:
-                    exp_gap_penalty = 18
+                    gap_penalty = 18
                 else:
-                    exp_gap_penalty = 25
-                seniority_penalty += exp_gap_penalty
+                    gap_penalty = 25
+                penalty += gap_penalty
+                tags.append(f"+{required_years}a exp(-{gap_penalty})")
 
             ratio = required_years / max(0.1, self.profile.experience_years)
             if ratio >= 3:
-                has_exp_ratio = True
-                exp_ratio_penalty = 20
-                seniority_penalty += exp_ratio_penalty
+                penalty += 20
+                tags.append(f"Exp ratio {required_years}/{self.profile.experience_years}y(-20)")
             elif ratio >= 2:
-                has_exp_ratio = True
-                exp_ratio_penalty = 10
-                seniority_penalty += exp_ratio_penalty
+                penalty += 10
+                tags.append(f"Exp ratio {required_years}/{self.profile.experience_years}y(-10)")
 
-        # Description-level seniority detection (not just title)
-        desc_seniority_penalty = 0
-        if seniority_in_desc:
-            for ptn, penalty in SENIOR_PATTERNS:
-                if ptn.search(job_text):
-                    desc_seniority_penalty = max(desc_seniority_penalty, penalty // 2)
+        if req_text and not tags:
+            for pattern, value in SENIOR_PATTERNS:
+                if pattern.search(req_text.lower()):
+                    penalty += max(5, value // 2)
+                    tags.append("+Senior en requisitos")
                     break
-            if (
-                required_years >= 5
-                and 0 < self.profile.experience_years <= 2
-            ):
-                desc_seniority_penalty = max(desc_seniority_penalty, 10)
-                has_desc_seniority = True
-        seniority_penalty += desc_seniority_penalty
 
-        # Junior bonus (only if title is genuinely junior)
         if JUNIOR_RE.search(title_lower):
-            seniority_penalty -= 5
+            penalty -= 5
+            tags.append("-Junior")
 
-        # Presencial penalty when profile prefers remote
-        presencial_penalty = 0
-        if not is_remote_job:
-            has_remote_pref = any(
-                r.lower() in [l.lower() for l in self.profile.locations]
-                for r in ["remoto mundial", "remoto chile", "remoto"]
-            )
-            if has_remote_pref and required_years >= 3:
-                presencial_penalty = 5
-                has_presencial_penalty = True
-            elif has_remote_pref:
-                presencial_penalty = 2
-                has_presencial_penalty = True
-        seniority_penalty += presencial_penalty
+        return max(0.0, min(100.0, 100.0 - penalty)), tags
 
-        # --- Location tier ---
-        location_score, location_tag = self._calc_location_tier(job)
+    def evaluate(self, job: Job) -> ScoreBreakdown:
+        eligibility: Eligibility = assess_eligibility(job)
+        skills: SkillAssessment = assess_skills(job, self.profile)
+        required_years = _required_years(job)
+        seniority, seniority_tags = self._seniority_fit(job, required_years)
+        compensation = _compensation_score(job.salary_range)
+        recency = _recency_score(job.posted_date)
 
-        # --- Scores ---
-        # The profile can be broad. Score by how many concrete skills appear in
-        # the offer and saturate after ten; do not divide by the profile size.
-        total_skills = len(self.profile.skills)
-        matched_count = len(skills_found)
-        if total_skills == 0 or matched_count == 0:
-            skill_score = 0
-        else:
-            skill_saturation = 10
-            skill_score = round(
-                15 + 25 * min(1.0, matched_count / skill_saturation)
-            )
+        technical = skills.technical_score
+        composite = (
+            self.WEIGHTS["technical"] * technical
+            + self.WEIGHTS["seniority"] * seniority
+            + self.WEIGHTS["modality"] * eligibility.modality_score
+            + self.WEIGHTS["compensation"] * compensation
+            + self.WEIGHTS["recency"] * recency
+        )
+        score = 0.0 if not eligibility.eligible else round(composite)
 
-        salary_bonus = _calc_salary_bonus(job.salary_range)
-        recency_bonus, days_ago = _calc_recency_bonus(job.posted_date)
+        reason_parts: list[str] = []
+        if skills.found:
+            reason_parts.append(f"Skills: {', '.join(skills.found[:4])}")
+        if skills.gap:
+            reason_parts.append(f"Gaps: {', '.join(skills.gap[:3])}")
+        reason_parts.append(eligibility.reason)
+        reason_parts.extend(seniority_tags)
+        if skills.evidence:
+            reason_parts.append(f"Evidencia: {', '.join(skills.evidence[:2])}")
+        if eligibility.eligible and compensation >= 80:
+            reason_parts.append("Salario")
+        if eligibility.eligible and recency >= 80:
+            reason_parts.append("Reciente")
 
-        total_score = min(100, max(0, round(
-            skill_score + location_score
-            + salary_bonus + recency_bonus
-            - seniority_penalty
-        )))
-
-        # --- Reason ---
-        reason_parts = []
-        if skills_found:
-            reason_parts.append(f"Skills: {', '.join(skills_found[:5])}")
-            reason_parts.append(f"Match: {matched_count}/{total_skills}")
-        if location_tag != "Sin match":
-            reason_parts.append(location_tag)
-        if has_senior_title:
-            reason_parts.append(f"+Senior({seniority_penalty})")
-        if has_exp_gap:
-            reason_parts.append(f"+{required_years}a exp(-{exp_gap_penalty})")
-        if has_exp_ratio:
-            reason_parts.append(f"Exp ratio {required_years}/{self.profile.experience_years}y(-{exp_ratio_penalty})")
-        if has_desc_seniority:
-            reason_parts.append("+Senior en desc")
-        if has_presencial_penalty:
-            reason_parts.append(f"+Presencial(-{presencial_penalty})")
-        if JUNIOR_RE.search(title_lower):
-            reason_parts.append("-Junior")
-        if salary_bonus:
-            reason_parts.append(f"+Salario({salary_bonus})")
-        if recency_bonus:
-            reason_parts.append(f"+Reciente({days_ago}d)")
         reason = " | ".join(reason_parts) if reason_parts else "General match"
+        if not eligibility.eligible:
+            reason = f"No elegible: {eligibility.reason}"
 
-        return total_score, reason, skills_found, skills_missing
+        breakdown = ScoreBreakdown(
+            score=score,
+            technical=technical,
+            seniority=seniority,
+            modality=float(eligibility.modality_score),
+            compensation=compensation,
+            recency=recency,
+            eligible=eligibility.eligible,
+            eligibility_reason=eligibility.reason,
+            work_mode=eligibility.work_mode,
+            remote_scope=eligibility.remote_scope,
+            skills_found=skills.found,
+            skills_gap=skills.gap,
+            evidence=skills.evidence,
+            required_years=required_years,
+            reason=reason,
+        )
+
+        job.match_score = breakdown.score
+        job.match_reason = breakdown.reason
+        job.skill_matches = breakdown.skills_found
+        job.skill_gaps = breakdown.skills_gap
+        job.eligible = breakdown.eligible
+        job.eligibility_reason = breakdown.eligibility_reason
+        job.score_breakdown = breakdown.as_dict()
+        return breakdown
+
+    def match(self, job: Job) -> tuple[float, str, list[str], list[str]]:
+        breakdown = self.evaluate(job)
+        return (
+            breakdown.score,
+            breakdown.reason,
+            breakdown.skills_found,
+            breakdown.skills_gap,
+        )

@@ -18,7 +18,7 @@ from rich.markdown import Markdown
 from .model import Profile, Job
 from .profile import load_profile
 from .scrapers import RemoteOKScraper, HimalayasScraper, RemotiveScraper, GetOnBoardScraper, VacantesDigitalesScraper, JoobleScraper, LinkedInScraper
-from .matcher import KeywordMatcher, LLMMatcher
+from .matcher import KeywordMatcher, LLMMatcher, dedupe_jobs
 from . import db
 
 if sys.platform == "win32":
@@ -127,8 +127,15 @@ def _select_llm_candidates(
     if max_jobs <= 0:
         return []
 
-    candidates = [job for job in jobs if job.match_score >= min_score]
-    candidates.sort(key=lambda item: item.match_score, reverse=True)
+    candidates = [
+        job
+        for job in jobs
+        if max(job.candidate_score, job.match_score) >= min_score
+    ]
+    candidates.sort(
+        key=lambda item: max(item.candidate_score, item.match_score),
+        reverse=True,
+    )
 
     selected: list[Job] = []
     seen_urls: set[str] = set()
@@ -158,6 +165,43 @@ def _env_number(name: str, default, cast):
         return cast(str(raw).strip())
     except (TypeError, ValueError):
         return default
+
+
+def _apply_llm_result(
+    job: Job, llm_score: float, reason: str, result=None, model: Optional[str] = None
+):
+    """Blend keyword and LLM scores, then persist the breakdown."""
+    keyword_score = float(job.match_score or 0)
+    blended = round(0.5 * keyword_score + 0.5 * float(llm_score))
+    breakdown = dict(job.score_breakdown or {})
+    breakdown["keyword_score"] = keyword_score
+    breakdown["llm_score"] = float(llm_score)
+    breakdown["final_score"] = blended
+    if result is not None:
+        breakdown["llm_model"] = result.model
+        breakdown["llm_provider"] = result.provider
+        breakdown["skills_gap"] = sorted(
+            set(job.skill_gaps) | set(result.skills_gap)
+        )[:10]
+    elif model:
+        breakdown["llm_model"] = model
+
+    if "keyword" not in reason.lower():
+        reason = f"{reason} | keyword {keyword_score:.0f} + IA {llm_score:.0f}"
+
+    db.update_job_score(
+        job.url,
+        blended,
+        reason,
+        eligible=job.eligible,
+        eligibility_reason=job.eligibility_reason,
+        score_breakdown=breakdown,
+        llm_score=float(llm_score),
+    )
+    job.match_score = blended
+    job.match_reason = reason
+    job.score_breakdown = breakdown
+    return blended
 
 
 def cmd_run(llm: Optional[str] = None):
@@ -195,28 +239,34 @@ def cmd_run(llm: Optional[str] = None):
         except Exception as e:
             console.print(f"  [red]ERR[/red] {scraper.name}: {e}")
 
+    raw_count = len(all_jobs)
+    all_jobs = dedupe_jobs(all_jobs)
+    if len(all_jobs) != raw_count:
+        console.print(
+            f"  [dim]Dedupe: {raw_count - len(all_jobs)} duplicados fusionados[/dim]"
+        )
     console.print(f"\n[yellow]Total: {len(all_jobs)} ofertas encontradas[/yellow]")
 
     status.update("[bold cyan]Matching with keywords...")
     kw_matcher = KeywordMatcher(profile)
 
     for job in all_jobs:
-        is_new = db.save_job(job)
-        score, reason, skills_found, skills_missing = kw_matcher.match(job)
-        job.match_score = score
-        job.match_reason = reason
-        job.skill_matches = skills_found
-        job.skill_gaps = skills_missing
-        # Only overwrite a stored score when we have a substantial
-        # description. Thin descriptions (e.g. LinkedIn detail fetch
-        # blocked/rate-limited) would otherwise collapse a previously
-        # good score from a restored cache DB.
-        if is_new or (job.description and len(job.description) > 200):
-            db.update_job_score(job.url, score, reason)
-        else:
-            console.print(
-                f"  [dim]skip re-score (thin desc): {job.title[:40]}[/dim]"
-            )
+        previous = db.get_job(job.url)
+        previous_score = (
+            float(previous.get("match_score") or 0) if previous else 0.0
+        )
+        db.save_job(job)
+        breakdown = kw_matcher.evaluate(job)
+        # Keep the previous score as a candidate signal for thin descriptions.
+        job.candidate_score = max(breakdown.score, previous_score)
+        db.update_job_score(
+            job.url,
+            breakdown.score,
+            breakdown.reason,
+            eligible=breakdown.eligible,
+            eligibility_reason=breakdown.eligibility_reason,
+            score_breakdown=breakdown.as_dict(),
+        )
 
     if llm and llm != "none":
         status.update("[bold cyan]Running LLM matcher...")
@@ -244,10 +294,11 @@ def cmd_run(llm: Optional[str] = None):
                         break
 
                 if cached_row:
-                    db.update_job_score(
-                        job.url,
+                    _apply_llm_result(
+                        job,
                         cached_row["score"],
-                        cached_row.get("reason") or "",
+                        cached_row.get("reason") or "✨ IA: cache",
+                        model=cached_row.get("model"),
                     )
                     cached += 1
                     continue
@@ -261,7 +312,7 @@ def cmd_run(llm: Optional[str] = None):
                     continue
 
                 reason = f"✨ IA: {result.reason}"
-                db.update_job_score(job.url, result.score, reason)
+                _apply_llm_result(job, result.score, reason, result)
                 db.save_llm_evaluation(
                     cache_key=llm_matcher.cache_key(job, result.model),
                     description_hash=llm_matcher.description_hash(job),
@@ -294,7 +345,6 @@ def cmd_run(llm: Optional[str] = None):
             if llm_matcher is not None:
                 llm_matcher.close()
 
-    _apply_hard_filters(profile, config)
     matched = db.get_matched_jobs(min_score=config["preferences"]["min_match_score"])
     db.log_run(
         len(all_jobs),
