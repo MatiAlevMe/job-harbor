@@ -80,6 +80,23 @@ python -m job_harbor run
 - Máximo 25 ofertas y 60 llamadas por ejecución; caché de 30 días por descripción + perfil + modelo + rúbrica.
 - Si todos los proveedores fallan, se conserva el score keyword.
 
+## Observabilidad
+
+Cada ejecución deja una fila en `runs` con SHA del perfil y del motor, modelo efectivo, llamadas,
+caché, fallos, omitidas, fuentes y conteos. Las ofertas guardan `first_seen_run`, `profile_sha`,
+`llm_model`, `llm_score` y el desglose del score.
+
+```bash
+# Markdown del último run (o de uno concreto)
+python -m job_harbor summary
+python -m job_harbor summary --run-id 12 --limit 10
+python -m job_harbor summary --output summary.md
+```
+
+El resumen imprime conteos, top de ofertas, modelo/caché/fallos, SHA cortos y fuentes. No imprime
+claves, CV, datos de contacto ni descripciones completas. El workflow privado lo agrega a
+`$GITHUB_STEP_SUMMARY` sin Python inline.
+
 ## Documentación
 
 - [Plan del MVP](/docs/PLAN.md)
@@ -91,8 +108,8 @@ python -m job_harbor run
 # Últimos runs
 gh run list --workflow "Daily Job Scrape (PRIVATE)" --limit 5
 
-# Ver el resumen de un run
-gh run view <run-id> --log | Select-String "Relevantes|🤖|✨"
+# Ver el resumen de un run (Step Summary generado por `python -m job_harbor summary`)
+gh run view <run-id> --log | Select-String "Relevantes|Modelo|Fuentes|✨"
 
 # Descargar la base de datos
 gh run download <run-id>   # → job-results/jobs.db
