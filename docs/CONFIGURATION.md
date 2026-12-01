@@ -65,6 +65,8 @@ cp .env.example .env
 | `JOB_HARBOR_EXPERIENCE_YEARS` | No | Declared years of experience for seniority and gap rules (default: `1.5`) |
 | `JOB_HARBOR_HTTP_RATE_SECONDS` | No | Default pause between HTTP requests per host (default: `1.0`) |
 | `JOB_HARBOR_RATE_LIMIT_DISABLED` | No | `1` disables rate limiting; use only for tests |
+| `JOB_HARBOR_COMPANIES_PATH` | No | Path to the private company registry; defaults to `config/companies.yaml` when that file exists |
+| `JOB_HARBOR_ATS_MAX_PER_COMPANY` | No | Maximum jobs fetched per company from direct ATS sources (default: `10`) |
 | `OLLAMA_BASE_URL` | No | Ollama endpoint (default: `http://localhost:11434`) |
 | `OLLAMA_MODEL` | No | Ollama model name (default: `phi4-mini`) |
 
@@ -93,6 +95,40 @@ missing. The private runner enables this mode and sets `JOB_HARBOR_EXPERIENCE_YE
 
 **Fallback:** Without required mode, if no `guia-laboral` repo is found, a minimal default profile is
 used. The fallback does not contain roles or role variants.
+
+## Direct ATS sources
+
+The engine can query company job boards directly through Greenhouse, Lever, Ashby, Workable and
+Teamtailor. Each adapter normalizes the posting into the same `Job` model, so ATS offers go through
+the same dedupe, eligibility and scoring path as the aggregators.
+
+The list of companies is **private configuration**. The public repo ships only
+`config/companies.example.yaml` with fictional companies:
+
+```yaml
+companies:
+  - name: Acme
+    ats: greenhouse
+    slug: acme
+    priority: 1
+    careers_url: https://example.com/careers
+    watchlist: true
+    enabled: true
+```
+
+- `ats`: `greenhouse`, `lever`, `ashby`, `workable` or `teamtailor`.
+- `slug`: the company identifier used by that ATS.
+- `priority`: query/log order only; it **does not** add score.
+- `watchlist`: reserves up to 5 places in the LLM batch; it **does not** add score.
+- `enabled`: `false` skips the company without deleting it.
+
+Resolution order: `JOB_HARBOR_COMPANIES_PATH`, then `config/companies.yaml` next to `config.yaml`.
+A missing default file means "no ATS sources"; a missing or invalid explicit path fails the run.
+
+Each board is queried once with a per-company cap (`JOB_HARBOR_ATS_MAX_PER_COMPANY`, default 10) and
+the shared HTTP client applies the per-host rate limit and retry policy. A failing board is reported
+and skipped; it does not abort the other sources. Duplicate offers are merged with the aggregators by
+company, title and location.
 
 ## LLM Configuration
 

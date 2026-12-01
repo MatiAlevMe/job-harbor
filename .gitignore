@@ -10,6 +10,9 @@ env/
 .env
 !*.example
 
+# Private company registry (copy config/companies.example.yaml)
+config/companies.yaml
+
 # Database
 *.db
 *.sqlite

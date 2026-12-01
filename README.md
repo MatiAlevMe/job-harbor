@@ -69,6 +69,7 @@ python -m job_harbor run
 | `vacantesdigitales` | LATAM (API JSON) |
 | `remoteok` / `remotive` / `himalayas` | Global remoto |
 | `jooble` | Multi-país (API) |
+| `ats` | Greenhouse, Lever, Ashby, Workable y Teamtailor (registro privado de empresas) |
 
 ## Motor LLM
 
