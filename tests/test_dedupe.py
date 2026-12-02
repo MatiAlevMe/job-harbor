@@ -1,6 +1,6 @@
 import unittest
 
-from job_harbor.matcher.dedupe import dedupe_jobs, job_key
+from job_harbor.matcher.dedupe import canonical_url, dedupe_jobs, job_key
 from job_harbor.model import Job
 
 
@@ -12,6 +12,29 @@ def _job(title="Backend Engineer", company="Acme", location="Remote", **override
     }
     values.update(overrides)
     return Job(**values)
+
+
+class CanonicalUrlTest(unittest.TestCase):
+    def test_strips_tracking_params_and_fragment(self):
+        url = (
+            "https://cl.linkedin.com/jobs/view/123"
+            "?position=2&pageNum=5&refId=x&trackingId=y#frag"
+        )
+
+        self.assertEqual(
+            canonical_url(url), "https://cl.linkedin.com/jobs/view/123"
+        )
+
+    def test_keeps_meaningful_query_and_lowercases_host(self):
+        url = "HTTPS://Jobs.Example.COM/apply/?utm_source=x&gh_jid=42"
+
+        self.assertEqual(
+            canonical_url(url),
+            "https://jobs.example.com/apply?gh_jid=42",
+        )
+
+    def test_handles_empty_url(self):
+        self.assertEqual(canonical_url(""), "")
 
 
 class JobKeyTest(unittest.TestCase):
@@ -98,6 +121,17 @@ class DedupeTest(unittest.TestCase):
         result = dedupe_jobs([first, second])
 
         self.assertEqual(len(result), 1)
+
+    def test_merged_job_uses_canonical_url(self):
+        first = _job(
+            url="https://example.com/a?utm_source=linkedin&trackingId=x"
+        )
+        second = _job(url="https://example.com/a?refId=y")
+
+        result = dedupe_jobs([first, second])
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].url, "https://example.com/a")
 
     def test_does_not_merge_different_jobs(self):
         jobs = [

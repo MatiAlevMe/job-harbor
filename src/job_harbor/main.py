@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 import argparse
-import re
+import time
 import uuid
 import yaml
 from pathlib import Path
@@ -16,11 +16,18 @@ from rich.table import Table
 from rich.panel import Panel
 from rich.markdown import Markdown
 
-from .model import Profile, Job
+from .model import Job
 from .profile import load_profile
 from .scrapers import RemoteOKScraper, HimalayasScraper, RemotiveScraper, GetOnBoardScraper, VacantesDigitalesScraper, JoobleScraper, LinkedInScraper
 from .scrapers.ats import ATSScraper, CompanyRegistryError, load_companies
-from .matcher import KeywordMatcher, LLMMatcher, dedupe_jobs
+from .matcher import (
+    KeywordMatcher,
+    LLMMatcher,
+    apply_experience_cap,
+    dedupe_jobs,
+    experience_cap,
+    integrate_filter,
+)
 from . import db
 
 if sys.platform == "win32":
@@ -34,8 +41,6 @@ console = Console()
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config.yaml"
 DOTENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
-
-EXP_RE = re.compile(r"(\d+)\+?\s*(?:year|yr|año)s?\s*(?:of\s+)?(?:exp|experience)?", re.IGNORECASE)
 
 
 def _load_dotenv():
@@ -79,41 +84,6 @@ def _save_default_config():
     console.print(f"[dim]Config created at {CONFIG_PATH}[/dim]")
 
 
-def _apply_hard_filters(profile: Profile, config: dict):
-    hard_filters = config.get("preferences", {}).get("hard_filters", {})
-    if not hard_filters or profile.experience_years <= 0:
-        return
-
-    max_ratio = hard_filters.get("max_experience_ratio", 2.5)
-    cap_score = hard_filters.get("max_score_after_filter", 45)
-
-    all_jobs = db.get_all_jobs()
-    for job_row in all_jobs:
-        job = Job(
-            title=job_row["title"],
-            company=job_row["company"],
-            location=job_row["location"],
-            url=job_row["url"],
-            description=job_row["description"] or "",
-            source=job_row["source"] or "",
-            salary_range=job_row["salary_range"],
-            posted_date=job_row["posted_date"],
-        )
-        job_text = f"{job.title} {job.company} {job.description}".lower()
-        exp_match = EXP_RE.search(job_text)
-        required_years = int(exp_match.group(1)) if exp_match else 0
-        if required_years == 0:
-            continue
-        ratio = required_years / max(0.1, profile.experience_years)
-        if ratio >= max_ratio:
-            current_score = job_row.get("match_score", 0)
-            if current_score > cap_score:
-                new_score = cap_score
-                reason = job_row.get("match_reason", "") or ""
-                filter_note = f" | [FILTRO] Exp {required_years}/{profile.experience_years}y (ratio {ratio:.1f}x): score cap {cap_score}%"
-                db.update_job_score(job_row["url"], new_score, reason + filter_note)
-
-
 def _select_llm_candidates(
     jobs: list[Job],
     min_score: float,
@@ -121,14 +91,17 @@ def _select_llm_candidates(
     max_per_company: int = 3,
     watchlist: Optional[set[str]] = None,
     watchlist_slots: int = 5,
+    top_guaranteed: int = 15,
 ) -> list[Job]:
     """Pick current-run jobs for LLM refinement.
 
-    Only jobs from this run are eligible: old rows in ``jobs.db`` must not
-    consume the LLM budget. A small company cap keeps one employer from
-    occupying the whole batch. Companies on the private watchlist get up to
-    ``watchlist_slots`` reserved places; this only changes who is reviewed, not
-    the score.
+    The top ``top_guaranteed`` jobs are always evaluated, so the LLM sees the
+    whole top of the ranking. The company cap only applies to the band below
+    that top. Watchlist companies get up to ``watchlist_slots`` reserved places
+    in the band; this only changes who is reviewed, not the score.
+
+    Only the current keyword score is used. Old scores from previous runs must
+    not consume the LLM budget.
     """
     if max_jobs <= 0:
         return []
@@ -136,45 +109,68 @@ def _select_llm_candidates(
     candidates = [
         job
         for job in jobs
-        if max(job.candidate_score, job.match_score) >= min_score
+        if job.eligible and float(job.match_score or 0) >= min_score
     ]
     candidates.sort(
-        key=lambda item: max(item.candidate_score, item.match_score),
-        reverse=True,
+        key=lambda item: (
+            -float(item.match_score or 0),
+            (item.company or "").strip().casefold(),
+            item.url or "",
+        )
     )
 
-    selected: list[Job] = []
+    unique: list[Job] = []
     seen_urls: set[str] = set()
+    for job in candidates:
+        key = job.url or f"{job.company}|{job.title}|{job.location}"
+        if key in seen_urls:
+            continue
+        seen_urls.add(key)
+        unique.append(job)
+    candidates = unique
+
+    selected: list[Job] = []
+    selected_urls: set[str] = set()
     per_company: dict[str, int] = {}
 
-    def take(job: Job) -> bool:
-        if job.url and job.url in seen_urls:
+    def company_key(job: Job) -> str:
+        return (job.company or "sin-especificar").strip().casefold()
+
+    def take(job: Job, *, enforce_company_cap: bool) -> bool:
+        if job.url and job.url in selected_urls:
             return False
-        company = (job.company or "sin-especificar").strip().lower()
-        if per_company.get(company, 0) >= max_per_company:
+        company = company_key(job)
+        if (
+            enforce_company_cap
+            and per_company.get(company, 0) >= max_per_company
+        ):
             return False
         selected.append(job)
         if job.url:
-            seen_urls.add(job.url)
+            selected_urls.add(job.url)
         per_company[company] = per_company.get(company, 0) + 1
         return True
+
+    top_count = min(len(candidates), max_jobs, max(0, top_guaranteed))
+    for job in candidates[:top_count]:
+        take(job, enforce_company_cap=False)
 
     watch_keys = {
         name.strip().casefold() for name in (watchlist or set()) if name
     }
     if watch_keys and watchlist_slots > 0:
         reserved = 0
-        for job in candidates:
+        for job in candidates[top_count:]:
             if reserved >= watchlist_slots or len(selected) >= max_jobs:
                 break
-            if (job.company or "").strip().casefold() in watch_keys:
-                if take(job):
+            if company_key(job) in watch_keys:
+                if take(job, enforce_company_cap=True):
                     reserved += 1
 
-    for job in candidates:
+    for job in candidates[top_count:]:
         if len(selected) >= max_jobs:
             break
-        take(job)
+        take(job, enforce_company_cap=True)
 
     return selected
 
@@ -209,15 +205,36 @@ def _engine_sha() -> str:
 
 
 def _apply_llm_result(
-    job: Job, llm_score: float, reason: str, result=None, model: Optional[str] = None
+    job: Job,
+    llm_score: float,
+    reason: str,
+    result=None,
+    model: Optional[str] = None,
+    run_id: Optional[int] = None,
+    experience_years: float = 0.0,
 ):
-    """Blend keyword and LLM scores, then persist the breakdown."""
+    """Integrate the LLM score as a filter and persist the breakdown.
+
+    The keyword score is the base. A clear mismatch (LLM < 30) caps the job at
+    40; a strong fit (LLM >= 80) adds up to 5 points; the 30-80 band is left
+    untouched because that is where providers disagree most. The experience cap
+    is applied once at the end and never subtracted twice.
+    """
     keyword_score = float(job.match_score or 0)
-    blended = round(0.5 * keyword_score + 0.5 * float(llm_score))
     breakdown = dict(job.score_breakdown or {})
+    required_years = float(breakdown.get("required_years") or 0)
+    cap = experience_cap(required_years, experience_years)
+    integration = integrate_filter(keyword_score, llm_score, cap=cap)
+
     breakdown["keyword_score"] = keyword_score
     breakdown["llm_score"] = float(llm_score)
-    breakdown["final_score"] = blended
+    breakdown["llm_veto"] = integration.veto
+    breakdown["llm_bonus"] = integration.bonus
+    breakdown["llm_adjustment"] = integration.adjustment
+    breakdown["experience_cap"] = (
+        integration.cap if integration.cap is not None else cap
+    )
+    breakdown["final_score"] = integration.final_score
     if result is not None:
         breakdown["llm_model"] = result.model
         breakdown["llm_provider"] = result.provider
@@ -228,22 +245,34 @@ def _apply_llm_result(
         breakdown["llm_model"] = model
 
     if "keyword" not in reason.lower():
-        reason = f"{reason} | keyword {keyword_score:.0f} + IA {llm_score:.0f}"
+        if integration.veto:
+            detail = "veto"
+        elif integration.bonus:
+            detail = f"+{integration.bonus:g}"
+        else:
+            detail = "sin cambio"
+        reason = (
+            f"{reason} | keyword {keyword_score:.0f} · "
+            f"IA {float(llm_score):.0f} ({detail}) → "
+            f"{integration.final_score:.0f}"
+        )
 
     db.update_job_score(
         job.url,
-        blended,
+        integration.final_score,
         reason,
         eligible=job.eligible,
         eligibility_reason=job.eligibility_reason,
         score_breakdown=breakdown,
         llm_score=float(llm_score),
         llm_model=result.model if result is not None else model,
+        run_id=run_id,
+        llm_run_id=run_id,
     )
-    job.match_score = blended
+    job.match_score = integration.final_score
     job.match_reason = reason
     job.score_breakdown = breakdown
-    return blended
+    return integration.final_score
 
 
 def cmd_run(llm: Optional[str] = None):
@@ -334,14 +363,15 @@ def cmd_run(llm: Optional[str] = None):
     kw_matcher = KeywordMatcher(profile)
 
     for job in all_jobs:
-        previous = db.get_job(job.url)
-        previous_score = (
-            float(previous.get("match_score") or 0) if previous else 0.0
-        )
         db.save_job(job, run_id=run_id, profile_sha=profile.profile_hash)
         breakdown = kw_matcher.evaluate(job)
-        # Keep the previous score as a candidate signal for thin descriptions.
-        job.candidate_score = max(breakdown.score, previous_score)
+        breakdown.score = apply_experience_cap(
+            breakdown.score,
+            breakdown.required_years,
+            profile.experience_years,
+        )
+        job.match_score = breakdown.score
+        job.score_breakdown = breakdown.as_dict()
         db.update_job_score(
             job.url,
             breakdown.score,
@@ -350,14 +380,23 @@ def cmd_run(llm: Optional[str] = None):
             eligibility_reason=breakdown.eligibility_reason,
             score_breakdown=breakdown.as_dict(),
             profile_sha=profile.profile_hash,
+            run_id=run_id,
+            clear_llm=True,
         )
 
     llm_cached = 0
     llm_stats = None
     llm_models: set[str] = set()
+    llm_selected = 0
+    llm_evaluated = 0
+    llm_failed = 0
+    llm_duration_ms = 0
+    llm_errors: list[str] = []
+    llm_mixed = False
 
     if llm and llm != "none":
         status.update("[bold cyan]Running LLM matcher...")
+        llm_started = time.monotonic()
         llm_matcher = None
         try:
             session_id = (
@@ -366,13 +405,14 @@ def cmd_run(llm: Optional[str] = None):
             )
             llm_matcher = LLMMatcher(profile, backend=llm, session_id=session_id)
             min_keyword = _env_number("LLM_MIN_KEYWORD_SCORE", 25.0, float)
-            max_jobs = _env_number("LLM_MAX_JOBS", 25, int)
+            max_jobs = _env_number("LLM_MAX_JOBS", 40, int)
             candidates = _select_llm_candidates(
                 all_jobs,
                 min_keyword,
                 max_jobs,
                 watchlist=ats_scraper.watchlist if ats_scraper else None,
             )
+            llm_selected = len(candidates)
 
             evaluated = 0
             cached = 0
@@ -390,6 +430,8 @@ def cmd_run(llm: Optional[str] = None):
                         cached_row["score"],
                         cached_row.get("reason") or "✨ IA: cache",
                         model=cached_row.get("model"),
+                        run_id=run_id,
+                        experience_years=profile.experience_years,
                     )
                     if cached_row.get("model"):
                         llm_models.add(cached_row["model"])
@@ -405,7 +447,14 @@ def cmd_run(llm: Optional[str] = None):
                     continue
 
                 reason = f"✨ IA: {result.reason}"
-                _apply_llm_result(job, result.score, reason, result)
+                _apply_llm_result(
+                    job,
+                    result.score,
+                    reason,
+                    result,
+                    run_id=run_id,
+                    experience_years=profile.experience_years,
+                )
                 llm_models.add(result.model)
                 db.save_llm_evaluation(
                     cache_key=llm_matcher.cache_key(job, result.model),
@@ -424,6 +473,10 @@ def cmd_run(llm: Optional[str] = None):
             stats = llm_matcher.stats
             llm_stats = stats
             llm_cached = cached
+            llm_evaluated = evaluated
+            llm_failed = failed
+            llm_errors = [str(error)[:160] for error in stats.errors[-5:]]
+            llm_mixed = len(llm_models) > 1
             console.print(
                 f"  [green]LLM[/green] {evaluated} evaluadas, {cached} cacheadas, "
                 f"{failed} fallidas | llamadas {stats.calls}, "
@@ -436,13 +489,15 @@ def cmd_run(llm: Optional[str] = None):
                 )
                 console.print(f"  [dim]Modelos: {models}[/dim]")
         except Exception as e:
+            llm_errors.append(f"matcher: {str(e)[:160]}")
             console.print(f"  [red]LLM matcher error: {e}[/red]")
         finally:
+            llm_duration_ms = int((time.monotonic() - llm_started) * 1000)
             if llm_matcher is not None:
                 llm_matcher.close()
 
     min_score = config["preferences"]["min_match_score"]
-    matched = db.get_matched_jobs(min_score=min_score)
+    matched = db.get_matched_jobs(min_score=min_score, run_id=run_id)
     run_eligible = sum(1 for job in all_jobs if job.eligible)
     run_matched = sum(
         1
@@ -459,6 +514,12 @@ def cmd_run(llm: Optional[str] = None):
         llm_failures=llm_stats.failures if llm_stats else 0,
         llm_cached=llm_cached,
         llm_skipped=llm_stats.skipped if llm_stats else 0,
+        llm_selected=llm_selected,
+        llm_evaluated_jobs=llm_evaluated,
+        llm_failed_jobs=llm_failed,
+        llm_duration_ms=llm_duration_ms,
+        llm_errors=llm_errors,
+        llm_mixed=llm_mixed,
         llm_model=", ".join(sorted(model for model in llm_models if model)),
         sources=source_stats,
     )
@@ -590,6 +651,21 @@ def cli():
     sub.add_parser("list", help="Listar ofertas almacenadas")
     sub.add_parser("history", help="Ver historial de ejecuciones")
 
+    dedupe_parser = sub.add_parser(
+        "dedupe", help="Detectar y fusionar duplicados históricos de jobs.db"
+    )
+    dedupe_parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Aplicar los cambios; sin esta bandera solo simula (dry-run)",
+    )
+    dedupe_parser.add_argument(
+        "--json", action="store_true", help="Imprimir el reporte en JSON"
+    )
+    dedupe_parser.add_argument(
+        "--db", default=None, help="Ruta alternativa a jobs.db"
+    )
+
     summary_parser = sub.add_parser(
         "summary", help="Generar el resumen Markdown de una ejecución"
     )
@@ -618,6 +694,10 @@ def cli():
         cmd_list()
     elif args.command == "history":
         cmd_history()
+    elif args.command == "dedupe":
+        from .cleanup import cleanup_cli
+
+        return cleanup_cli(args)
     elif args.command == "summary":
         from .summary import summary_cli
 

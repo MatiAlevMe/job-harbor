@@ -51,6 +51,8 @@ def init_db():
             llm_score REAL,
             profile_sha TEXT,
             first_seen_run INTEGER,
+            last_seen_run INTEGER,
+            llm_run_id INTEGER,
             created_at TEXT DEFAULT (datetime('now')),
             updated_at TEXT DEFAULT (datetime('now'))
         )
@@ -69,6 +71,13 @@ def init_db():
             llm_failures INTEGER DEFAULT 0,
             llm_cached INTEGER DEFAULT 0,
             llm_skipped INTEGER DEFAULT 0,
+            llm_selected INTEGER DEFAULT 0,
+            llm_evaluated_jobs INTEGER DEFAULT 0,
+            llm_failed_jobs INTEGER DEFAULT 0,
+            llm_duration_ms INTEGER DEFAULT 0,
+            llm_errors_json TEXT,
+            llm_mixed INTEGER DEFAULT 0,
+            llm_usage_json TEXT,
             sources_json TEXT,
             eligible_jobs INTEGER DEFAULT 0,
             started_at TEXT,
@@ -102,6 +111,8 @@ def init_db():
             "llm_score": "REAL",
             "profile_sha": "TEXT",
             "first_seen_run": "INTEGER",
+            "last_seen_run": "INTEGER",
+            "llm_run_id": "INTEGER",
         },
     )
     _ensure_columns(
@@ -115,6 +126,13 @@ def init_db():
             "llm_failures": "INTEGER DEFAULT 0",
             "llm_cached": "INTEGER DEFAULT 0",
             "llm_skipped": "INTEGER DEFAULT 0",
+            "llm_selected": "INTEGER DEFAULT 0",
+            "llm_evaluated_jobs": "INTEGER DEFAULT 0",
+            "llm_failed_jobs": "INTEGER DEFAULT 0",
+            "llm_duration_ms": "INTEGER DEFAULT 0",
+            "llm_errors_json": "TEXT",
+            "llm_mixed": "INTEGER DEFAULT 0",
+            "llm_usage_json": "TEXT",
             "sources_json": "TEXT",
             "eligible_jobs": "INTEGER DEFAULT 0",
             "started_at": "TEXT",
@@ -135,8 +153,8 @@ def save_job(
                 (title, company, location, remote, url, description,
                  requirements, source, salary_range, posted_date,
                  match_score, match_reason, eligible, eligibility_reason,
-                 score_breakdown, profile_sha, first_seen_run)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 score_breakdown, profile_sha, first_seen_run, last_seen_run)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             job.title, job.company, job.location, int(job.remote),
             job.url, job.description,
@@ -147,6 +165,7 @@ def save_job(
             json.dumps(job.score_breakdown, ensure_ascii=False)
             if job.score_breakdown else "",
             profile_sha,
+            run_id,
             run_id,
         ))
         conn.commit()
@@ -166,6 +185,9 @@ def update_job_score(
     llm_score: Optional[float] = None,
     llm_model: Optional[str] = None,
     profile_sha: Optional[str] = None,
+    run_id: Optional[int] = None,
+    llm_run_id: Optional[int] = None,
+    clear_llm: bool = False,
 ):
     fields = [
         "match_score = ?",
@@ -174,6 +196,9 @@ def update_job_score(
     ]
     params: list = [score, reason]
 
+    if run_id is not None:
+        fields.append("last_seen_run = ?")
+        params.append(int(run_id))
     if eligible is not None:
         fields.append("eligible = ?")
         params.append(int(eligible))
@@ -183,12 +208,24 @@ def update_job_score(
     if score_breakdown is not None:
         fields.append("score_breakdown = ?")
         params.append(json.dumps(score_breakdown, ensure_ascii=False))
-    if llm_score is not None:
-        fields.append("llm_score = ?")
-        params.append(float(llm_score))
-    if llm_model is not None:
-        fields.append("llm_model = ?")
-        params.append(llm_model)
+    if clear_llm:
+        fields.extend(
+            [
+                "llm_score = NULL",
+                "llm_model = NULL",
+                "llm_run_id = NULL",
+            ]
+        )
+    else:
+        if llm_score is not None:
+            fields.append("llm_score = ?")
+            params.append(float(llm_score))
+        if llm_model is not None:
+            fields.append("llm_model = ?")
+            params.append(llm_model)
+        if llm_run_id is not None:
+            fields.append("llm_run_id = ?")
+            params.append(int(llm_run_id))
     if profile_sha is not None:
         fields.append("profile_sha = ?")
         params.append(profile_sha)
@@ -213,24 +250,43 @@ def get_job(url: str) -> Optional[dict]:
         conn.close()
 
 
-def get_matched_jobs(min_score: float = 0.0, limit: int = 50) -> list[dict]:
+def get_matched_jobs(
+    min_score: float = 0.0,
+    limit: int = 50,
+    run_id: Optional[int] = None,
+) -> list[dict]:
     conn = get_connection()
     try:
-        rows = conn.execute("""
-            SELECT * FROM jobs WHERE match_score >= ?
-            ORDER BY match_score DESC LIMIT ?
-        """, (min_score, limit)).fetchall()
+        if run_id is None:
+            rows = conn.execute("""
+                SELECT * FROM jobs WHERE match_score >= ?
+                ORDER BY match_score DESC LIMIT ?
+            """, (min_score, limit)).fetchall()
+        else:
+            rows = conn.execute("""
+                SELECT * FROM jobs
+                WHERE last_seen_run = ? AND match_score >= ?
+                ORDER BY match_score DESC LIMIT ?
+            """, (int(run_id), min_score, limit)).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
 
 
-def get_all_jobs(limit: int = 100) -> list[dict]:
+def get_all_jobs(
+    limit: int = 100, run_id: Optional[int] = None
+) -> list[dict]:
     conn = get_connection()
     try:
-        rows = conn.execute("""
-            SELECT * FROM jobs ORDER BY updated_at DESC LIMIT ?
-        """, (limit,)).fetchall()
+        if run_id is None:
+            rows = conn.execute("""
+                SELECT * FROM jobs ORDER BY updated_at DESC LIMIT ?
+            """, (limit,)).fetchall()
+        else:
+            rows = conn.execute("""
+                SELECT * FROM jobs WHERE last_seen_run = ?
+                ORDER BY updated_at DESC LIMIT ?
+            """, (int(run_id), limit)).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -327,6 +383,13 @@ def finish_run(
     llm_failures: int = 0,
     llm_cached: int = 0,
     llm_skipped: int = 0,
+    llm_selected: int = 0,
+    llm_evaluated_jobs: int = 0,
+    llm_failed_jobs: int = 0,
+    llm_duration_ms: int = 0,
+    llm_errors: Optional[list[str]] = None,
+    llm_mixed: bool = False,
+    llm_usage: Optional[dict] = None,
     llm_model: Optional[str] = None,
     sources: Optional[list[dict]] = None,
 ) -> None:
@@ -340,6 +403,12 @@ def finish_run(
         "llm_failures = ?",
         "llm_cached = ?",
         "llm_skipped = ?",
+        "llm_selected = ?",
+        "llm_evaluated_jobs = ?",
+        "llm_failed_jobs = ?",
+        "llm_duration_ms = ?",
+        "llm_errors_json = ?",
+        "llm_mixed = ?",
         "finished_at = ?",
     ]
     params: list = [
@@ -351,8 +420,17 @@ def finish_run(
         int(llm_failures),
         int(llm_cached),
         int(llm_skipped),
+        int(llm_selected),
+        int(llm_evaluated_jobs),
+        int(llm_failed_jobs),
+        int(llm_duration_ms),
+        json.dumps(llm_errors or [], ensure_ascii=False),
+        int(bool(llm_mixed)),
         _iso_now(),
     ]
+    if llm_usage is not None:
+        fields.append("llm_usage_json = ?")
+        params.append(json.dumps(llm_usage, ensure_ascii=False))
     if llm_model is not None:
         fields.append("llm_model = ?")
         params.append(llm_model)

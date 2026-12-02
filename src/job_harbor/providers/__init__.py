@@ -23,7 +23,6 @@ DEFAULT_GEMINI_MODELS = [
     "gemini-3.8-flash",
 ]
 DEFAULT_OPENCODE_MODELS = [
-    "deepseek-v4.1-flash",
     "mimo-v2.6-flash",
 ]
 DEFAULT_OLLAMA_MODELS = ["phi4-mini"]

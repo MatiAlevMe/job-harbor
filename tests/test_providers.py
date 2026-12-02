@@ -1,12 +1,16 @@
+import os
 import unittest
+from unittest import mock
 
 from job_harbor.matcher.llm import LLMMatcher
 from job_harbor.model import Job, Profile
 from job_harbor.providers import (
+    DEFAULT_OPENCODE_MODELS,
     LLMChain,
     LLMResult,
     OpenCodeGoProvider,
     ProviderParseError,
+    build_chain,
     parse_json_response,
 )
 from job_harbor.resilience import ResilienceError
@@ -140,6 +144,44 @@ class ChainTest(unittest.TestCase):
         self.assertEqual(second_result.model, "m2")
         self.assertEqual(first.calls, ["m1", "m2", "m2"])
         self.assertGreaterEqual(chain.stats.skipped, 1)
+
+    def test_breaker_records_non_retryable_auth_errors(self):
+        provider = FakeProvider(
+            "first",
+            ["m1"],
+            {"m1": ResilienceError("unauthorized", retryable=False, status=401)},
+        )
+        chain = LLMChain([provider], max_calls=10, failure_threshold=1)
+
+        self.assertIsNone(chain.evaluate("prompt"))
+        self.assertIsNone(chain.evaluate("prompt"))
+
+        self.assertEqual(provider.calls, ["m1"])
+        self.assertGreaterEqual(chain.stats.skipped, 1)
+
+
+class ProviderDefaultsTest(unittest.TestCase):
+    def test_default_opencode_models_exclude_deepseek(self):
+        self.assertEqual(DEFAULT_OPENCODE_MODELS, ["mimo-v2.6-flash"])
+
+    def test_opencode_uses_mimo_by_default(self):
+        with mock.patch.dict(os.environ, {"OPENCODE_GO_MODELS": ""}):
+            chain = build_chain("opencode")
+        models = [model for _provider, model in chain.model_names()]
+        self.assertEqual(models, ["mimo-v2.6-flash"])
+
+    def test_opencode_timeout_and_retries_are_configurable(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "OPENCODE_TIMEOUT_SECONDS": "30",
+                "OPENCODE_RETRY_ATTEMPTS": "2",
+            },
+        ):
+            provider = OpenCodeGoProvider(["mimo-v2.6-flash"], api_key="secret")
+
+        self.assertEqual(provider.http.timeout, 30.0)
+        self.assertEqual(provider.http.retry_attempts, 2)
 
 
 class OpenCodeProviderTest(unittest.TestCase):

@@ -13,7 +13,7 @@ from typing import Optional
 from ..model import Job, Profile
 from ..providers import LLMResult, build_chain
 
-RUBRIC_VERSION = "roleless-v2"
+RUBRIC_VERSION = "roleless-v3"
 
 
 def _profile_hash(profile: Profile) -> str:
@@ -72,17 +72,15 @@ class LLMMatcher:
         )
 
         if exp_years > 0:
-            experience_rules = f"""1. Si la oferta requiere más experiencia de la que tiene el candidato:
-   - Gap de 1 año o menos: restar 5 puntos
-   - Gap de 2 a 3 años: restar 15 puntos
-   - Gap de 4 a 6 años: restar 30 puntos
-   - Gap de 7+ años: restar 45 puntos
-
-2. Si la oferta requiere 3x o más de la experiencia del candidato (ej: requiere 6+ años y el candidato tiene {exp_text}):
-   - PUNTUACIÓN MÁXIMA = 45, no importa cuántas skills coincidan
-
-3. Si la oferta requiere 2x o más de la experiencia del candidato:
-   - PUNTUACIÓN MÁXIMA = 55, no importa cuántas skills coincidan"""
+            experience_rules = f"""1. Calcula el ratio = años requeridos / {exp_text} años del candidato.
+2. Aplica SOLO la regla más severa que corresponda; no sumes el gap y el tope:
+   - ratio >= 3: PUNTUACIÓN MÁXIMA = 45.
+   - 2 <= ratio < 3: PUNTUACIÓN MÁXIMA = 55.
+   - 1 < ratio < 2: resta 5 puntos.
+   - ratio <= 1: sin penalización por años.
+3. "3+ years" con un candidato de {exp_text} años es ratio 2.0 → tope 55, NO 45.
+4. Si la oferta no declara años explícitos, no inventes un requisito ni apliques penalización por años.
+5. Si ya aplicaste un tope por años, no apliques además la penalización por seniority de la sección siguiente: usa la más severa."""
         else:
             experience_rules = (
                 "La experiencia del candidato no está declarada. No apliques "
@@ -122,7 +120,10 @@ class LLMMatcher:
 ### Penalización por experiencia requerida vs. experiencia real:
 {experience_rules}
 
-4. Detecta seniority explícita en la descripción de la oferta (Senior, Staff, Lead, Principal, Architect, Head, Chief, Director, VP) y aplica penalización adicional de -15 puntos.
+### Seniority explícita
+- Detecta seniority explícita en el título o requisitos (Senior, Staff, Lead, Principal, Architect, Head, Chief, Director, VP) y aplica -15 puntos.
+- Si ya aplicaste un tope por años, no sumes esta penalización: usa la más severa.
+- No penalices seniority que no esté declarada explícitamente.
 
 ### Penalización por ubicación:
 - Oferta presencial fuera de Chile: -20 puntos
@@ -130,15 +131,20 @@ class LLMMatcher:
 - Oferta remota sin restricción geográfica (Remoto Mundial): +10 puntos
 - Oferta remota restringida a otro país: -15 puntos
 
-### Penalización por stack principal de la oferta:
+### Stack principal
 1. Identifica las tecnologías principales de la oferta a partir del título y la descripción (lenguajes de programación, frameworks, bases de datos, herramientas core). No incluyas metodologías ni conceptos genéricos (Scrum, Agile, Git, CI/CD, Postman, Office 365).
-2. Por cada tecnología principal de la oferta que NO esté en las skills del candidato, aplica una penalización de -15 puntos. Las skills del candidato son: {', '.join(self.profile.skills)}.
-3. Si el título del cargo incluye explícitamente tecnologías (ej: "Angular", "Node.js", "React", "Vue.js", "Python", "Ruby on Rails", "Java", "Go", "PHP", "C#", ".NET") y esa tecnología específica NO está en las skills del candidato, penaliza -25 puntos adicionales (stack mismatch grave).
-4. Una oferta cuyo stack principal no coincide con el del candidato NO puede tener score superior a 50, incluso si las skills genéricas (JavaScript, SQL, Git, etc.) coinciden.
+2. Si el stack principal no coincide con las skills del candidato, aplica el tope 50 UNA VEZ. No sumes -15 por cada tecnología del mismo stack ni -25 adicional. Las skills del candidato son: {', '.join(self.profile.skills)}.
+3. Si el stack principal sí coincide, no apliques el tope; puedes restar -5 por una tecnología secundaria faltante, con un máximo de -10.
+4. No penalices tecnologías genéricas ni metodologías.
 
 ### Otros factores:
 - Skills del candidato presentes en la oferta: +3 puntos por cada skill (máx 30 puntos acumulables)
-- Skills faltantes críticos: -5 puntos cada uno
+- Skills faltantes críticos no cubiertos por el stack principal: -5 puntos cada una, máximo -10
+
+### Calibración del score
+- Usa el rango completo: evita asignar 45 por defecto a todos los roles con 3+ años.
+- Un rol con stack y ubicación que calzan, pero con un gap de experiencia de 2x, puede quedar en 55; uno con gap de 3x o más queda en 45.
+- No dupliques penalizaciones por el mismo requisito.
 
 ## Instrucciones adicionales
 - No existe una lista de roles preferidos; no la inventes ni premies una oferta por su familia de cargo.
