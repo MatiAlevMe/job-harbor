@@ -71,6 +71,13 @@ def init_db():
             llm_failures INTEGER DEFAULT 0,
             llm_cached INTEGER DEFAULT 0,
             llm_skipped INTEGER DEFAULT 0,
+            llm_selected INTEGER DEFAULT 0,
+            llm_evaluated_jobs INTEGER DEFAULT 0,
+            llm_failed_jobs INTEGER DEFAULT 0,
+            llm_duration_ms INTEGER DEFAULT 0,
+            llm_errors_json TEXT,
+            llm_mixed INTEGER DEFAULT 0,
+            llm_usage_json TEXT,
             sources_json TEXT,
             eligible_jobs INTEGER DEFAULT 0,
             started_at TEXT,
@@ -119,6 +126,13 @@ def init_db():
             "llm_failures": "INTEGER DEFAULT 0",
             "llm_cached": "INTEGER DEFAULT 0",
             "llm_skipped": "INTEGER DEFAULT 0",
+            "llm_selected": "INTEGER DEFAULT 0",
+            "llm_evaluated_jobs": "INTEGER DEFAULT 0",
+            "llm_failed_jobs": "INTEGER DEFAULT 0",
+            "llm_duration_ms": "INTEGER DEFAULT 0",
+            "llm_errors_json": "TEXT",
+            "llm_mixed": "INTEGER DEFAULT 0",
+            "llm_usage_json": "TEXT",
             "sources_json": "TEXT",
             "eligible_jobs": "INTEGER DEFAULT 0",
             "started_at": "TEXT",
@@ -369,6 +383,13 @@ def finish_run(
     llm_failures: int = 0,
     llm_cached: int = 0,
     llm_skipped: int = 0,
+    llm_selected: int = 0,
+    llm_evaluated_jobs: int = 0,
+    llm_failed_jobs: int = 0,
+    llm_duration_ms: int = 0,
+    llm_errors: Optional[list[str]] = None,
+    llm_mixed: bool = False,
+    llm_usage: Optional[dict] = None,
     llm_model: Optional[str] = None,
     sources: Optional[list[dict]] = None,
 ) -> None:
@@ -382,6 +403,12 @@ def finish_run(
         "llm_failures = ?",
         "llm_cached = ?",
         "llm_skipped = ?",
+        "llm_selected = ?",
+        "llm_evaluated_jobs = ?",
+        "llm_failed_jobs = ?",
+        "llm_duration_ms = ?",
+        "llm_errors_json = ?",
+        "llm_mixed = ?",
         "finished_at = ?",
     ]
     params: list = [
@@ -393,8 +420,17 @@ def finish_run(
         int(llm_failures),
         int(llm_cached),
         int(llm_skipped),
+        int(llm_selected),
+        int(llm_evaluated_jobs),
+        int(llm_failed_jobs),
+        int(llm_duration_ms),
+        json.dumps(llm_errors or [], ensure_ascii=False),
+        int(bool(llm_mixed)),
         _iso_now(),
     ]
+    if llm_usage is not None:
+        fields.append("llm_usage_json = ?")
+        params.append(json.dumps(llm_usage, ensure_ascii=False))
     if llm_model is not None:
         fields.append("llm_model = ?")
         params.append(llm_model)

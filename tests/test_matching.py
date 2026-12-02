@@ -2,6 +2,7 @@ import unittest
 
 from job_harbor.main import _select_llm_candidates
 from job_harbor.matcher.eligibility import assess_eligibility
+from job_harbor.matcher.experience import apply_experience_cap
 from job_harbor.matcher.keyword import KeywordMatcher
 from job_harbor.matcher.skills import assess_skills
 from job_harbor.model import Job, Profile
@@ -222,6 +223,7 @@ class CompositeScoreTest(unittest.TestCase):
             "skills_gap",
             "evidence",
             "required_years",
+            "experience_cap",
         ):
             self.assertIn(key, job.score_breakdown)
 
@@ -249,7 +251,16 @@ class CompositeScoreTest(unittest.TestCase):
         breakdown = KeywordMatcher(profile).evaluate(job)
 
         self.assertEqual(breakdown.required_years, 5)
-        self.assertLess(breakdown.seniority, 50.0)
+        self.assertEqual(breakdown.seniority, 80.0)
+        self.assertEqual(breakdown.experience_cap, 45.0)
+        self.assertEqual(
+            apply_experience_cap(
+                breakdown.score,
+                breakdown.required_years,
+                profile.experience_years,
+            ),
+            45.0,
+        )
 
     def test_score_is_capped_when_required_experience_is_three_times(self):
         profile = _profile(experience_years=1.5)
@@ -260,10 +271,18 @@ class CompositeScoreTest(unittest.TestCase):
 
         breakdown = KeywordMatcher(profile).evaluate(job)
 
-        self.assertEqual(breakdown.score, 45.0)
-        self.assertIn("Tope 45 (3x exp)", breakdown.reason)
+        self.assertEqual(breakdown.experience_cap, 45.0)
+        self.assertEqual(
+            apply_experience_cap(
+                breakdown.score,
+                breakdown.required_years,
+                profile.experience_years,
+            ),
+            45.0,
+        )
+        self.assertIn("Tope 45 (5/1.5x exp)", breakdown.reason)
 
-    def test_score_is_not_capped_below_three_times_experience(self):
+    def test_score_is_capped_when_required_experience_is_two_times(self):
         profile = _profile(experience_years=1.5)
         job = _job(
             title="Senior Backend Engineer",
@@ -273,10 +292,17 @@ class CompositeScoreTest(unittest.TestCase):
         breakdown = KeywordMatcher(profile).evaluate(job)
 
         self.assertEqual(breakdown.required_years, 3)
-        self.assertGreater(breakdown.score, 45.0)
-        self.assertNotIn("Tope 45", breakdown.reason)
+        self.assertEqual(breakdown.experience_cap, 55.0)
+        self.assertEqual(
+            apply_experience_cap(
+                breakdown.score,
+                breakdown.required_years,
+                profile.experience_years,
+            ),
+            55.0,
+        )
 
-    def test_thin_description_keeps_previous_score_as_candidate(self):
+    def test_old_candidate_score_is_not_used_for_selection(self):
         job = Job(
             title="Backend Engineer",
             company="Acme",
@@ -290,7 +316,7 @@ class CompositeScoreTest(unittest.TestCase):
             [job], min_score=25, max_jobs=10, max_per_company=3
         )
 
-        self.assertEqual(selected, [job])
+        self.assertEqual(selected, [])
 
 
 if __name__ == "__main__":

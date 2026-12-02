@@ -21,7 +21,7 @@ class ApplyLLMResultTest(unittest.TestCase):
         self.patcher.stop()
         self.temp_dir.cleanup()
 
-    def _job(self, score=81, url="https://example.com/job"):
+    def _job(self, score=81, url="https://example.com/job", required_years=0):
         return Job(
             title="Backend Engineer",
             company="Acme",
@@ -31,7 +31,10 @@ class ApplyLLMResultTest(unittest.TestCase):
             match_score=score,
             match_reason="keyword",
             eligible=True,
-            score_breakdown={"keyword_score": score},
+            score_breakdown={
+                "keyword_score": score,
+                "required_years": required_years,
+            },
         )
 
     def _seed(self, job, run_id):
@@ -61,7 +64,9 @@ class ApplyLLMResultTest(unittest.TestCase):
         self.assertEqual(row["llm_run_id"], run_id)
         self.assertEqual(breakdown["keyword_score"], 81)
         self.assertEqual(breakdown["final_score"], 40)
-        self.assertEqual(breakdown["llm_adjustment"], -10)
+        self.assertTrue(breakdown["llm_veto"])
+        self.assertEqual(breakdown["llm_bonus"], 0)
+        self.assertEqual(breakdown["llm_adjustment"], -41)
 
     def test_strong_fit_gets_a_bounded_bonus(self):
         run_id = db.start_run()
@@ -70,8 +75,56 @@ class ApplyLLMResultTest(unittest.TestCase):
 
         final = _apply_llm_result(job, 85, "IA strong fit", run_id=run_id)
 
-        self.assertEqual(final, 86.5)
-        self.assertEqual(job.match_score, 86.5)
+        self.assertEqual(final, 84.5)
+        self.assertEqual(job.match_score, 84.5)
+        self.assertEqual(job.score_breakdown["llm_bonus"], 2.5)
+        self.assertFalse(job.score_breakdown["llm_veto"])
+
+    def test_middle_band_is_unchanged(self):
+        run_id = db.start_run()
+        job = self._job(score=70)
+        self._seed(job, run_id)
+
+        final = _apply_llm_result(job, 45, "IA neutral", run_id=run_id)
+
+        self.assertEqual(final, 70)
+        self.assertFalse(job.score_breakdown["llm_veto"])
+        self.assertEqual(job.score_breakdown["llm_bonus"], 0)
+        self.assertEqual(job.score_breakdown["llm_adjustment"], 0)
+
+    def test_experience_cap_is_applied_once_after_bonus(self):
+        run_id = db.start_run()
+        job = self._job(score=80, required_years=6)
+        self._seed(job, run_id)
+
+        final = _apply_llm_result(
+            job,
+            90,
+            "IA strong fit",
+            run_id=run_id,
+            experience_years=1.5,
+        )
+
+        self.assertEqual(final, 45)
+        self.assertEqual(job.score_breakdown["experience_cap"], 45)
+        self.assertEqual(job.score_breakdown["final_score"], 45)
+
+    def test_veto_precedes_experience_cap(self):
+        run_id = db.start_run()
+        job = self._job(score=80, required_years=6)
+        self._seed(job, run_id)
+
+        final = _apply_llm_result(
+            job,
+            20,
+            "IA mismatch",
+            run_id=run_id,
+            experience_years=1.5,
+        )
+
+        self.assertEqual(final, 40)
+        self.assertTrue(job.score_breakdown["llm_veto"])
+        self.assertEqual(job.score_breakdown["experience_cap"], 45)
 
 
 if __name__ == "__main__":

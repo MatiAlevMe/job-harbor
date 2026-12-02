@@ -13,7 +13,7 @@ from typing import Optional
 from ..model import Job, Profile
 from ..providers import LLMResult, build_chain
 
-RUBRIC_VERSION = "roleless-v2"
+RUBRIC_VERSION = "roleless-v3"
 
 
 def _profile_hash(profile: Profile) -> str:

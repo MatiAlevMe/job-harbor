@@ -85,7 +85,11 @@ class LLMChain:
                 except Exception as exc:  # noqa: BLE001 - provider errors are expected
                     self.stats.failures += 1
                     self.stats.errors.append(f"{key}: {exc}")
-                    if breaker is not None and getattr(exc, "retryable", False):
+                    status = getattr(exc, "status", None)
+                    if breaker is not None and (
+                        getattr(exc, "retryable", False)
+                        or status in {401, 403, 404}
+                    ):
                         breaker.record_failure()
                     continue
 

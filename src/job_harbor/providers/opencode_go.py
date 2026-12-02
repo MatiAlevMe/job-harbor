@@ -6,7 +6,13 @@ import os
 import uuid
 from typing import Optional
 
-from ..resilience import DEFAULT_USER_AGENT, HttpClient, ResilienceError
+from ..resilience import (
+    DEFAULT_USER_AGENT,
+    HttpClient,
+    ResilienceError,
+    env_float,
+    env_int,
+)
 from .base import LLMProvider, LLMResult, ProviderParseError, parse_json_response
 
 
@@ -40,6 +46,8 @@ class OpenCodeGoProvider(LLMProvider):
         self.http = http or HttpClient(
             user_agent=user_agent,
             rate_limits={"opencode.ai": 1.0},
+            timeout=env_float("OPENCODE_TIMEOUT_SECONDS", 30.0),
+            retry_attempts=env_int("OPENCODE_RETRY_ATTEMPTS", 2),
         )
 
     def available(self) -> bool:

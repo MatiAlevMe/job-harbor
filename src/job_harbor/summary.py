@@ -85,6 +85,18 @@ def _reason(row: dict) -> str:
     return _clean(row.get("match_reason") or "—", MAX_REASON)
 
 
+def _parse_errors(raw: Optional[str]) -> list[str]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(item) for item in data if item]
+
+
 def _parse_sources(raw: Optional[str]) -> list[dict]:
     if not raw:
         return []
@@ -150,7 +162,7 @@ def _top_jobs(
             f"""
             SELECT title, company, location, remote, url, match_score,
                    match_reason, source, eligible, eligibility_reason,
-                   score_breakdown, llm_model
+                   score_breakdown, llm_model, llm_run_id
             FROM jobs
             WHERE {where}
             ORDER BY match_score DESC LIMIT ?
@@ -201,9 +213,30 @@ def build_summary(
         lines.append(
             f"**LLM:** {_model_line(run)} · "
             f"llamadas {int(run.get('llm_calls') or 0)} · "
-            f"caché {int(run.get('llm_cached') or 0)} · "
-            f"fallos {int(run.get('llm_failures') or 0)} · "
+            f"seleccionadas {int(run.get('llm_selected') or 0)} · "
+            f"evaluadas {int(run.get('llm_evaluated_jobs') or 0)} · "
+            f"cacheadas {int(run.get('llm_cached') or 0)} · "
+            f"fallidas {int(run.get('llm_failed_jobs') or 0)} · "
+            f"errores {int(run.get('llm_failures') or 0)} · "
             f"omitidas {int(run.get('llm_skipped') or 0)}"
+        )
+        run_key = run.get("id")
+        coverage = sum(
+            1
+            for row in jobs
+            if row.get("llm_run_id") is not None
+            and int(row.get("llm_run_id")) == int(run_key)
+        )
+        stale = sum(
+            1
+            for row in jobs
+            if row.get("llm_run_id") is not None
+            and int(row.get("llm_run_id")) != int(run_key)
+        )
+        lines.append(
+            f"**Cobertura top {len(jobs)}:** {coverage}/{len(jobs)} · "
+            f"**LLM viejo en el top:** {stale} · "
+            f"**Mezcla:** {'sí' if run.get('llm_mixed') else 'no'}"
         )
     else:
         lines.append(
@@ -253,6 +286,12 @@ def build_summary(
                 lines.append(f"  - error: {_clean(error, MAX_ERROR)}")
     else:
         lines.append("- sin detalle de fuentes en esta ejecución")
+
+    errors = _parse_errors(run.get("llm_errors_json")) if run else []
+    if errors:
+        lines.extend(["", "### Errores LLM", ""])
+        for error in errors[:5]:
+            lines.append(f"- {_clean(error, MAX_ERROR)}")
 
     lines.append("")
     return "\n".join(lines)

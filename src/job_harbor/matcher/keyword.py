@@ -9,6 +9,7 @@ from typing import Optional
 
 from ..model import Job, Profile
 from .eligibility import Eligibility, assess_eligibility
+from .experience import experience_cap
 from .skills import SkillAssessment, assess_skills, requirements_text
 
 SENIOR_PATTERNS = [
@@ -54,6 +55,7 @@ class ScoreBreakdown:
     skills_gap: list[str] = field(default_factory=list)
     evidence: list[str] = field(default_factory=list)
     required_years: int = 0
+    experience_cap: Optional[float] = None
     reason: str = ""
 
     def as_dict(self) -> dict:
@@ -71,6 +73,7 @@ class ScoreBreakdown:
             "skills_gap": self.skills_gap,
             "evidence": self.evidence,
             "required_years": self.required_years,
+            "experience_cap": self.experience_cap,
         }
 
 
@@ -183,28 +186,23 @@ class KeywordMatcher:
                 break
 
         if required_years > 0 and self.profile.experience_years > 0:
-            gap = required_years - self.profile.experience_years
-            if gap > 0:
-                if gap <= 1:
-                    gap_penalty = 3
-                elif gap <= 2:
-                    gap_penalty = 6
-                elif gap <= 3:
-                    gap_penalty = 12
-                elif gap <= 5:
-                    gap_penalty = 18
-                else:
-                    gap_penalty = 25
-                penalty += gap_penalty
-                tags.append(f"+{required_years}a exp(-{gap_penalty})")
-
-            ratio = required_years / max(0.1, self.profile.experience_years)
-            if ratio >= 3:
-                penalty += 20
-                tags.append(f"Exp ratio {required_years}/{self.profile.experience_years}y(-20)")
-            elif ratio >= 2:
-                penalty += 10
-                tags.append(f"Exp ratio {required_years}/{self.profile.experience_years}y(-10)")
+            ratio = required_years / self.profile.experience_years
+            if ratio >= 2:
+                # The cap is applied once in main, after the LLM integration.
+                # Do not add the gap/ratio penalties here: that was the double
+                # penalty that pushed 2x and 3x offers far below their cap.
+                pass
+            else:
+                gap = required_years - self.profile.experience_years
+                if gap > 0:
+                    if gap <= 1:
+                        gap_penalty = 3
+                    elif gap <= 2:
+                        gap_penalty = 6
+                    else:
+                        gap_penalty = 9
+                    penalty += gap_penalty
+                    tags.append(f"+{required_years}a exp(-{gap_penalty})")
 
         if req_text and not tags:
             for pattern, value in SENIOR_PATTERNS:
@@ -236,16 +234,7 @@ class KeywordMatcher:
             + self.WEIGHTS["recency"] * recency
         )
         score = 0.0 if not eligibility.eligible else round(composite)
-        capped_by_experience = False
-        if (
-            eligibility.eligible
-            and required_years > 0
-            and self.profile.experience_years > 0
-            and required_years / self.profile.experience_years >= 3
-            and score > 45
-        ):
-            score = 45.0
-            capped_by_experience = True
+        cap = experience_cap(required_years, self.profile.experience_years)
 
         reason_parts: list[str] = []
         if skills.found:
@@ -256,8 +245,8 @@ class KeywordMatcher:
         reason_parts.extend(seniority_tags)
         if skills.evidence:
             reason_parts.append(f"Evidencia: {', '.join(skills.evidence[:2])}")
-        if capped_by_experience:
-            reason_parts.append("Tope 45 (3x exp)")
+        if cap is not None:
+            reason_parts.append(f"Tope {cap:.0f} ({required_years}/{self.profile.experience_years:g}x exp)")
         if eligibility.eligible and compensation >= 80:
             reason_parts.append("Salario")
         if eligibility.eligible and recency >= 80:
@@ -282,6 +271,7 @@ class KeywordMatcher:
             skills_gap=skills.gap,
             evidence=skills.evidence,
             required_years=required_years,
+            experience_cap=cap,
             reason=reason,
         )
 

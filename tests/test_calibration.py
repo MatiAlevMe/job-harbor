@@ -1,6 +1,6 @@
 import unittest
 
-from job_harbor.matcher.calibration import calibrate_llm_score
+from job_harbor.matcher.calibration import calibrate_llm_score, integrate_filter
 
 
 class CalibrationTest(unittest.TestCase):
@@ -43,6 +43,45 @@ class CalibrationTest(unittest.TestCase):
             ),
             75,
         )
+
+
+class IntegrationFilterTest(unittest.TestCase):
+    def test_middle_band_is_untouched(self):
+        result = integrate_filter(70, 45)
+        self.assertEqual(result.final_score, 70)
+        self.assertFalse(result.veto)
+        self.assertEqual(result.bonus, 0)
+
+    def test_clear_mismatch_is_vetoed(self):
+        result = integrate_filter(81, 10)
+        self.assertEqual(result.final_score, 40)
+        self.assertTrue(result.veto)
+        self.assertEqual(result.adjustment, -41)
+
+    def test_strong_fit_adds_half_point_per_llm_point(self):
+        result = integrate_filter(82, 85)
+        self.assertEqual(result.final_score, 84.5)
+        self.assertEqual(result.bonus, 2.5)
+
+    def test_bonus_is_capped_at_five(self):
+        result = integrate_filter(70, 100)
+        self.assertEqual(result.final_score, 75)
+        self.assertEqual(result.bonus, 5)
+
+    def test_experience_cap_wins_over_bonus(self):
+        result = integrate_filter(80, 90, cap=45)
+        self.assertEqual(result.final_score, 45)
+        self.assertEqual(result.cap, 45)
+
+    def test_veto_wins_over_experience_cap(self):
+        result = integrate_filter(80, 20, cap=45)
+        self.assertEqual(result.final_score, 40)
+        self.assertTrue(result.veto)
+
+    def test_missing_llm_keeps_keyword_and_cap(self):
+        result = integrate_filter(80, None, cap=55)
+        self.assertEqual(result.final_score, 55)
+        self.assertFalse(result.veto)
 
 
 if __name__ == "__main__":
