@@ -135,19 +135,27 @@ def _run_totals(run: Optional[dict], min_score: float) -> tuple[int, int, int]:
         conn.close()
 
 
-def _top_jobs(min_score: float, limit: int) -> list[dict]:
+def _top_jobs(
+    min_score: float, limit: int, run_id: Optional[int] = None
+) -> list[dict]:
     conn = db.get_connection()
     try:
+        where = "eligible = 1 AND match_score >= ?"
+        params: list = [min_score]
+        if run_id is not None:
+            where += " AND last_seen_run = ?"
+            params.append(int(run_id))
+        params.append(max(0, int(limit)))
         rows = conn.execute(
-            """
+            f"""
             SELECT title, company, location, remote, url, match_score,
                    match_reason, source, eligible, eligibility_reason,
                    score_breakdown, llm_model
             FROM jobs
-            WHERE eligible = 1 AND match_score >= ?
+            WHERE {where}
             ORDER BY match_score DESC LIMIT ?
             """,
-            (min_score, max(0, int(limit))),
+            params,
         ).fetchall()
         return [dict(row) for row in rows]
     finally:
@@ -175,7 +183,7 @@ def build_summary(
     db.init_db()
     run = db.get_run(run_id)
     total, eligible, relevant = _run_totals(run, min_score)
-    jobs = _top_jobs(min_score, limit)
+    jobs = _top_jobs(min_score, limit, run.get("id") if run else None)
     sources = _parse_sources(run.get("sources_json")) if run else []
 
     lines: list[str] = ["## Job Harbor Results", ""]

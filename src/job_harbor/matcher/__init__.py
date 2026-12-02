@@ -1,3 +1,4 @@
+from .calibration import calibrate_llm_score
 from .dedupe import dedupe_jobs
 from .eligibility import assess_eligibility
 from .keyword import KeywordMatcher, ScoreBreakdown
@@ -10,5 +11,6 @@ __all__ = [
     "ScoreBreakdown",
     "assess_eligibility",
     "assess_skills",
+    "calibrate_llm_score",
     "dedupe_jobs",
 ]

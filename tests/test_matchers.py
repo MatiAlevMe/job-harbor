@@ -45,6 +45,9 @@ class MatcherRolelessTest(unittest.TestCase):
         self.assertNotIn("Roles preferidos", prompt)
         self.assertIn("No existe una lista de roles preferidos", prompt)
         self.assertNotIn("Si la oferta es \"Full Stack Engineer\"", prompt)
+        self.assertIn("ratio", prompt)
+        self.assertIn("tope 55", prompt)
+        self.assertIn("No dupliques penalizaciones", prompt)
 
 
 if __name__ == "__main__":

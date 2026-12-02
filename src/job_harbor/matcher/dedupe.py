@@ -4,8 +4,52 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from ..model import Job
+
+TRACKING_PARAMS = {
+    "refid",
+    "trackingid",
+    "position",
+    "pagenum",
+    "trk",
+    "originalsubdomain",
+    "gh_src",
+    "lever-source",
+    "lever-origin",
+    "source",
+}
+
+
+def _is_tracking_param(key: str) -> bool:
+    name = (key or "").strip().lower()
+    return name.startswith("utm_") or name in TRACKING_PARAMS
+
+
+def canonical_url(url: str) -> str:
+    """Strip tracking parameters and fragments from a job URL."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parts = urlsplit(raw)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not _is_tracking_param(key)
+    ]
+    path = parts.path
+    if path not in ("", "/") and path.endswith("/"):
+        path = path.rstrip("/")
+    return urlunsplit(
+        (
+            parts.scheme.lower(),
+            parts.netloc.lower(),
+            path,
+            urlencode(query, doseq=True),
+            "",
+        )
+    )
 
 
 def _normalize(value: str) -> str:
@@ -59,6 +103,7 @@ def dedupe_jobs(jobs: list[Job]) -> list[Job]:
     result: list[Job] = []
 
     for job in jobs:
+        job.url = canonical_url(job.url)
         key = job_key(job)
         if key not in by_key:
             by_key[key] = len(result)

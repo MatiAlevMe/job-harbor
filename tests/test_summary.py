@@ -48,6 +48,7 @@ class SummaryTest(unittest.TestCase):
             eligibility_reason=job.eligibility_reason,
             score_breakdown=job.score_breakdown,
             llm_model="fake-model" if job.match_score > 70 else None,
+            run_id=run_id,
         )
 
     def test_run_metadata_and_top_jobs(self):
@@ -146,6 +147,56 @@ class SummaryTest(unittest.TestCase):
         self.assertNotIn("Job 1", summary)
         self.assertIn("Relevantes (≥50)", summary)
 
+    def test_summary_excludes_jobs_from_previous_run(self):
+        first = db.start_run()
+        self._save(_job("Old high", "Acme", "https://x/old", 95), first)
+        db.finish_run(
+            first, total_jobs=1, matched_jobs=1, eligible_jobs=1, sources=[]
+        )
+        second = db.start_run()
+        self._save(_job("New low", "Beta", "https://x/new", 40), second)
+        db.finish_run(
+            second, total_jobs=1, matched_jobs=1, eligible_jobs=1, sources=[]
+        )
+
+        summary = build_summary()
+
+        self.assertNotIn("Old high", summary)
+        self.assertIn("New low", summary)
+
+        first_summary = build_summary(run_id=first)
+        self.assertIn("Old high", first_summary)
+        self.assertNotIn("New low", first_summary)
+
+    def test_keyword_update_clears_stale_llm_metadata(self):
+        first = db.start_run()
+        job = _job("Reevaluated", "Acme", "https://x/reeval", 80)
+        db.save_job(job, run_id=first, profile_sha="profile-sha")
+        db.update_job_score(
+            job.url,
+            80,
+            "keyword",
+            llm_score=70,
+            llm_model="fake-model",
+            run_id=first,
+            llm_run_id=first,
+        )
+        second = db.start_run()
+        db.update_job_score(
+            job.url,
+            75,
+            "keyword again",
+            run_id=second,
+            clear_llm=True,
+        )
+
+        row = db.get_job(job.url)
+
+        self.assertEqual(row["last_seen_run"], second)
+        self.assertIsNone(row["llm_score"])
+        self.assertIsNone(row["llm_model"])
+        self.assertIsNone(row["llm_run_id"])
+
 
 class MigrationTest(unittest.TestCase):
     def test_init_db_upgrades_legacy_tables_idempotently(self):
@@ -208,6 +259,8 @@ class MigrationTest(unittest.TestCase):
                 "llm_model",
                 "profile_sha",
                 "first_seen_run",
+                "last_seen_run",
+                "llm_run_id",
                 "score_breakdown",
                 "llm_score",
             }.issubset(job_columns)

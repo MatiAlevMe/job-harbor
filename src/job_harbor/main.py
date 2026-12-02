@@ -20,7 +20,12 @@ from .model import Profile, Job
 from .profile import load_profile
 from .scrapers import RemoteOKScraper, HimalayasScraper, RemotiveScraper, GetOnBoardScraper, VacantesDigitalesScraper, JoobleScraper, LinkedInScraper
 from .scrapers.ats import ATSScraper, CompanyRegistryError, load_companies
-from .matcher import KeywordMatcher, LLMMatcher, dedupe_jobs
+from .matcher import (
+    KeywordMatcher,
+    LLMMatcher,
+    calibrate_llm_score,
+    dedupe_jobs,
+)
 from . import db
 
 if sys.platform == "win32":
@@ -209,15 +214,57 @@ def _engine_sha() -> str:
 
 
 def _apply_llm_result(
-    job: Job, llm_score: float, reason: str, result=None, model: Optional[str] = None
+    job: Job,
+    llm_score: float,
+    reason: str,
+    result=None,
+    model: Optional[str] = None,
+    run_id: Optional[int] = None,
 ):
-    """Blend keyword and LLM scores, then persist the breakdown."""
+    """Apply a calibrated LLM score and persist its breakdown.
+
+    The LLM is a second opinion, not a replacement: it moves the keyword score
+    inside a bounded band and caps clear mismatches. This avoids the 50/50
+    blend that pushed every evaluated job below jobs that were never evaluated.
+    """
     keyword_score = float(job.match_score or 0)
-    blended = round(0.5 * keyword_score + 0.5 * float(llm_score))
+    neutral = _env_number("LLM_CALIBRATION_NEUTRAL", 70.0, float)
+    weight = _env_number("LLM_CALIBRATION_WEIGHT", 0.30, float)
+    max_adjust = _env_number("LLM_CALIBRATION_MAX_ADJUST", 10.0, float)
+    reject_threshold = _env_number("LLM_REJECT_THRESHOLD", 30.0, float)
+    reject_cap = _env_number("LLM_REJECT_CAP", 40.0, float)
+    low_threshold = _env_number("LLM_LOW_THRESHOLD", 50.0, float)
+    low_cap = _env_number("LLM_LOW_CAP", 60.0, float)
+    calibrated = calibrate_llm_score(
+        keyword_score,
+        llm_score,
+        neutral=neutral,
+        weight=weight,
+        max_adjust=max_adjust,
+        reject_threshold=reject_threshold,
+        reject_cap=reject_cap,
+        low_threshold=low_threshold,
+        low_cap=low_cap,
+    )
+
     breakdown = dict(job.score_breakdown or {})
     breakdown["keyword_score"] = keyword_score
     breakdown["llm_score"] = float(llm_score)
-    breakdown["final_score"] = blended
+    bounded_llm = max(0.0, min(100.0, float(llm_score)))
+    raw_adjustment = max(
+        -abs(max_adjust), min(abs(max_adjust), weight * (bounded_llm - neutral))
+    )
+    breakdown["llm_adjustment"] = round(raw_adjustment, 1)
+    breakdown["llm_calibration"] = {
+        "neutral": neutral,
+        "weight": weight,
+        "max_adjust": max_adjust,
+        "reject_threshold": reject_threshold,
+        "reject_cap": reject_cap,
+        "low_threshold": low_threshold,
+        "low_cap": low_cap,
+    }
+    breakdown["final_score"] = calibrated
     if result is not None:
         breakdown["llm_model"] = result.model
         breakdown["llm_provider"] = result.provider
@@ -228,22 +275,27 @@ def _apply_llm_result(
         breakdown["llm_model"] = model
 
     if "keyword" not in reason.lower():
-        reason = f"{reason} | keyword {keyword_score:.0f} + IA {llm_score:.0f}"
+        reason = (
+            f"{reason} | keyword {keyword_score:.0f} + IA {llm_score:.0f} "
+            f"→ {calibrated:.0f}"
+        )
 
     db.update_job_score(
         job.url,
-        blended,
+        calibrated,
         reason,
         eligible=job.eligible,
         eligibility_reason=job.eligibility_reason,
         score_breakdown=breakdown,
         llm_score=float(llm_score),
         llm_model=result.model if result is not None else model,
+        run_id=run_id,
+        llm_run_id=run_id,
     )
-    job.match_score = blended
+    job.match_score = calibrated
     job.match_reason = reason
     job.score_breakdown = breakdown
-    return blended
+    return calibrated
 
 
 def cmd_run(llm: Optional[str] = None):
@@ -350,6 +402,8 @@ def cmd_run(llm: Optional[str] = None):
             eligibility_reason=breakdown.eligibility_reason,
             score_breakdown=breakdown.as_dict(),
             profile_sha=profile.profile_hash,
+            run_id=run_id,
+            clear_llm=True,
         )
 
     llm_cached = 0
@@ -390,6 +444,7 @@ def cmd_run(llm: Optional[str] = None):
                         cached_row["score"],
                         cached_row.get("reason") or "✨ IA: cache",
                         model=cached_row.get("model"),
+                        run_id=run_id,
                     )
                     if cached_row.get("model"):
                         llm_models.add(cached_row["model"])
@@ -405,7 +460,7 @@ def cmd_run(llm: Optional[str] = None):
                     continue
 
                 reason = f"✨ IA: {result.reason}"
-                _apply_llm_result(job, result.score, reason, result)
+                _apply_llm_result(job, result.score, reason, result, run_id=run_id)
                 llm_models.add(result.model)
                 db.save_llm_evaluation(
                     cache_key=llm_matcher.cache_key(job, result.model),
@@ -442,7 +497,7 @@ def cmd_run(llm: Optional[str] = None):
                 llm_matcher.close()
 
     min_score = config["preferences"]["min_match_score"]
-    matched = db.get_matched_jobs(min_score=min_score)
+    matched = db.get_matched_jobs(min_score=min_score, run_id=run_id)
     run_eligible = sum(1 for job in all_jobs if job.eligible)
     run_matched = sum(
         1
