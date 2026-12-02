@@ -55,10 +55,12 @@ cp .env.example .env
 | `GEMINI_JSON_MODE` | No | `1` enables strict JSON mode; off by default for model compatibility |
 | `OPENCODE_API_KEY` | No* | OpenCode Go API key, used as the fallback after Gemini |
 | `OPENCODE_GO_BASE_URL` | No | OpenCode Go base URL (default: `https://opencode.ai/inference/go`) |
-| `OPENCODE_GO_MODELS` | No | Go fallback models, comma-separated (default: `deepseek-v4.1-flash,mimo-v2.6-flash`) |
-| `LLM_MAX_JOBS` | No | Jobs refined by the LLM per run (default: `25`) |
+| `OPENCODE_GO_MODELS` | No | Go fallback models, comma-separated (default: `mimo-v2.6-flash`) |
+| `OPENCODE_TIMEOUT_SECONDS` | No | HTTP timeout for OpenCode Go (default: `30`) |
+| `OPENCODE_RETRY_ATTEMPTS` | No | HTTP retries for OpenCode Go (default: `2`) |
+| `LLM_MAX_JOBS` | No | Jobs refined by the LLM per run (default: `40`) |
 | `LLM_MIN_KEYWORD_SCORE` | No | Minimum keyword score to enter the LLM batch (default: `25`) |
-| `LLM_MAX_CALLS` | No | Total LLM calls per run (default: `60`) |
+| `LLM_MAX_CALLS` | No | Total LLM calls per run (default: `60`; workflow uses `90`) |
 | `LLM_CACHE_TTL_DAYS` | No | Evaluation cache TTL (default: `30`) |
 | `GUIA_LABORAL_PATH` | No | Path to `guia-laboral` repo (default: `../guia-laboral`) |
 | `JOB_HARBOR_REQUIRE_PROFILE` | No | `1` makes a missing profile fail instead of using the fallback |
@@ -231,9 +233,6 @@ preferences:
     - "Remoto Chile"
     - "Remoto Mundial"
   min_match_score: 30
-  hard_filters:
-    max_experience_ratio: 2.5
-    prefer_remote: true
 ```
 
 There is no `keywords` list and no target-role list. The score is based on skills, experience,
