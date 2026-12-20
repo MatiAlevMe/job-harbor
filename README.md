@@ -12,7 +12,7 @@ matcher.
 
 ## Stack
 
-`Python` · `Requests` + `BeautifulSoup` · `SQLite` · `Gemini API` · `OpenCode Go` · `Ollama` · `GitHub Actions`
+`Python` · `Playwright` · `Requests` + `BeautifulSoup` · `SQLite` · `Gemini API` · `OpenCode Go` · `Ollama` · `GitHub Actions`
 
 ## Arquitectura
 
@@ -27,7 +27,7 @@ matcher.
            │  (ejecutado por)
            ▼
 ┌─────────────────────────┐
-│  job-harbor-scraper     │  ← REPO PRIVADO
+│    job-harbor-priv      │  ← REPO PRIVADO
 │  (P R I V A D O)        │     Solo este repo corre el daily
 │  └─ .github/workflows/  │     scrape y guarda los resultados
 │     scrape.yml          │     (no visible públicamente)
@@ -49,7 +49,7 @@ python -m job_harbor run
 
 ## Configurar el daily scrape (privado)
 
-1. Crea un repo **privado** (ej: `MatiAlevMe/job-harbor-scraper`).
+1. Crea un repo **privado** (ej: `MatiAlevMe/job-harbor-priv`).
 2. Copia `.github/workflows/scrape.private-template.yml` a ese repo como `.github/workflows/scrape.yml`.
 3. En el repo privado: `Settings → Secrets and variables → Actions` y agrega:
    - `GEMINI_API_KEY` — de https://aistudio.google.com/apikey
@@ -101,6 +101,8 @@ claves, CV, datos de contacto ni descripciones completas. El workflow privado lo
 
 - [Plan del MVP](/docs/PLAN.md)
 - [Guía de configuración](/docs/CONFIGURATION.md)
+- 🏗️ [Arquitectura](https://gitdiagram.com/matialevme/job-harbor) — Diagrama generado desde el código
+- 🔎 [Índice de código](https://gitingest.com/matialevme/job-harbor) — Volcado navegable del repositorio
 
 ## Cómo ver los resultados (en job-harbor-priv)
 
