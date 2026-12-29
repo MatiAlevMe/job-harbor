@@ -63,6 +63,7 @@ cp .env.example .env
 | `LLM_MAX_CALLS` | No | Total LLM calls per run (default: `60`; workflow uses `90`) |
 | `LLM_CACHE_TTL_DAYS` | No | Evaluation cache TTL (default: `30`) |
 | `GUIA_LABORAL_PATH` | No | Path to `guia-laboral` repo (default: `../guia-laboral`) |
+| `JOB_HARBOR_PROFILE_PATH` | No | Declarative `profile.yaml` or a directory that contains it; takes precedence over `GUIA_LABORAL_PATH` |
 | `JOB_HARBOR_REQUIRE_PROFILE` | No | `1` makes a missing profile fail instead of using the fallback |
 | `JOB_HARBOR_EXPERIENCE_YEARS` | No | Declared years of experience for seniority and gap rules (default: `1.5`) |
 | `JOB_HARBOR_HTTP_RATE_SECONDS` | No | Default pause between HTTP requests per host (default: `1.0`) |
@@ -79,10 +80,40 @@ chain tries Gemini, then OpenCode Go, then Ollama.*
 
 ## How the profile (CV) is loaded
 
-The tool reads the profile from the `guia-laboral` repo. The source files are:
+The profile can be declared in two ways. Both produce the same `Profile` object and are read with
+required mode enabled by the private runner.
+
+**1. Declarative `profile.yaml` (domain-neutral).** Point `JOB_HARBOR_PROFILE_PATH` to the file or to
+a directory that contains `profile.yaml`:
+
+```yaml
+name: Nombre Apellido
+title: Tecnóloga Médica
+education: Tecnología Médica — Universidad Ejemplo (2021-2026)
+summary: Experiencia en citología y atención al cliente.
+experience_years: 1.5
+languages: [Spanish, English B2]
+skills: [Citología, Histotecnología, Atención al cliente]
+skill_vocabulary: [Citología, Histotecnología, Inmunofluorescencia, Atención al cliente]
+locations: [Viña del Mar, Valparaíso, Quilpué]
+evidence: [Citología: 250 a 450 láminas diarias]
+```
+
+- `name` and at least one `skill` are required; anything else is optional.
+- `skill_vocabulary` lists the terms detected in offers. It defaults to `skills`, so a declarative
+  profile never inherits the software vocabulary.
+- `experience_years` defaults to `JOB_HARBOR_EXPERIENCE_YEARS` and then to `1.5`.
+- `locations` defaults to the built-in list when omitted.
+- The file hash is the profile hash, so the LLM cache invalidates when the profile changes.
+
+**2. `guia-laboral` AsciiDoc (the original flow).** The source files are:
 
 - `cv/cv-es.adoc` for structured fields, skills and projects;
 - `resume/resume-es.adoc` for the curated resume and the LLM context.
+
+Resolution order: `JOB_HARBOR_PROFILE_PATH` (file or directory), then `profile.yaml` inside the
+resolved repository, then `guia-laboral/cv/cv-es.adoc` and `resume/resume-es.adoc`.
+`GUIA_LABORAL_PATH` keeps working as the repository path.
 
 The PDF files in `dist/`, the cover letters and the reference sheets are **not** input for the
 matcher. The profile does not use target roles or role-specific resume variants.

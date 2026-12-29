@@ -265,7 +265,10 @@ def cmd_run(llm: Optional[str] = None):
 
     with console.status("[bold cyan]Loading profile...") as status:
         profile = load_profile()
-        source = os.environ.get("GUIA_LABORAL_PATH", "auto")
+        source = (
+            os.environ.get("JOB_HARBOR_PROFILE_PATH")
+            or os.environ.get("GUIA_LABORAL_PATH", "auto")
+        )
         console.print(f"  Profile: [green]{profile.name}[/green] ({source})")
         console.print(f"  Skills: {', '.join(profile.skills[:8])}...")
 

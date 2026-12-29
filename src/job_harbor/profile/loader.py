@@ -9,10 +9,13 @@ import os
 import re
 from typing import Optional
 
+import yaml
+
 from ..model import Profile
 
 REQUIRE_PROFILE_ENV = "JOB_HARBOR_REQUIRE_PROFILE"
 EXPERIENCE_YEARS_ENV = "JOB_HARBOR_EXPERIENCE_YEARS"
+PROFILE_PATH_ENV = "JOB_HARBOR_PROFILE_PATH"
 DEFAULT_EXPERIENCE_YEARS = 1.5
 
 DEFAULT_LOCATIONS = [
@@ -128,7 +131,7 @@ TECH_KEYWORDS = {
 
 
 def _find_repo_path() -> Optional[str]:
-    env_path = os.environ.get("GUIA_LABORAL_PATH")
+    env_path = os.environ.get(PROFILE_PATH_ENV) or os.environ.get("GUIA_LABORAL_PATH")
     if env_path:
         return os.path.abspath(env_path) if os.path.isdir(env_path) else None
 
@@ -417,6 +420,114 @@ def _locations(text: str) -> list[str]:
     return locations
 
 
+def _string_list(value: object, field: str) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        raise ValueError(f"El campo '{field}' del perfil debe ser una lista")
+    items: list[str] = []
+    for item in value:
+        if isinstance(item, (dict, list)) or item is None:
+            raise ValueError(f"El campo '{field}' contiene un valor inválido")
+        text = str(item).strip()
+        if text:
+            items.append(text)
+    return items
+
+
+def _yaml_experience_years(raw: object) -> float:
+    if raw is None or isinstance(raw, bool):
+        return _get_experience_years()
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return _get_experience_years()
+    return value if value >= 0 else _get_experience_years()
+
+
+def _render_profile_text(
+    name: str,
+    title: str,
+    education: str,
+    experience_years: float,
+    skills: list[str],
+    languages: list[str],
+    evidence: list[str],
+    summary: str,
+) -> str:
+    """Build the plain-text context used by the LLM matcher."""
+    lines = [name]
+    if title:
+        lines.append(title)
+    if summary:
+        lines.append(summary)
+    if education:
+        lines.append(f"Educación: {education}")
+    if languages:
+        lines.append(f"Idiomas: {', '.join(languages)}")
+    lines.append(f"Experiencia: {experience_years} años")
+    lines.append(f"Habilidades: {', '.join(skills)}")
+    if evidence:
+        lines.append("Evidencia: " + "; ".join(evidence))
+    return "\n".join(line for line in lines if line.strip())
+
+
+def _load_yaml_profile(path: str) -> Profile:
+    """Load a declarative profile from ``profile.yaml``.
+
+    The file is the source of truth for the matcher: name, title, skills,
+    detection vocabulary, experience and locations. Contact data is not read.
+    """
+    with open(path, "rb") as handle:
+        raw_bytes = handle.read()
+    data = yaml.safe_load(raw_bytes.decode("utf-8-sig")) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} debe contener un mapa YAML")
+
+    name = str(data.get("name") or "").strip()
+    skills = _string_list(data.get("skills"), "skills")
+    if not name or not skills:
+        raise ValueError(f"El perfil {path} requiere 'name' y al menos una 'skill'")
+
+    title = str(data.get("title") or "").strip()
+    education = str(data.get("education") or "").strip()
+    summary = str(data.get("summary") or "").strip()
+    languages = _string_list(data.get("languages"), "languages")
+    evidence = _string_list(data.get("evidence"), "evidence")
+    projects = _string_list(data.get("projects"), "projects")
+    vocabulary = _string_list(data.get("skill_vocabulary"), "skill_vocabulary")
+    locations = _string_list(data.get("locations"), "locations")
+    experience_years = _yaml_experience_years(data.get("experience_years"))
+
+    return Profile(
+        name=name,
+        title=title,
+        skills=list(skills),
+        cv_skills=list(skills),
+        experience_years=experience_years,
+        seniority_level=_calc_seniority_level(experience_years),
+        education=education,
+        projects=projects[:6],
+        locations=locations or list(DEFAULT_LOCATIONS),
+        languages=languages,
+        raw_text=_render_profile_text(
+            name,
+            title,
+            education,
+            experience_years,
+            skills,
+            languages,
+            evidence,
+            summary,
+        ),
+        evidence=evidence,
+        skill_vocabulary=vocabulary or list(skills),
+        profile_hash=hashlib.sha256(raw_bytes).hexdigest(),
+    )
+
+
 def _default_profile() -> Profile:
     experience_years = _get_experience_years()
     skills = ["Python", "Ruby on Rails", "JavaScript", "SQL", "Selenium"]
@@ -445,12 +556,27 @@ def load_profile(
     silent hardcoded fallback. The private runner enables this mode.
     """
     must_exist = _required_mode(required)
+    env_profile = os.environ.get(PROFILE_PATH_ENV, "").strip()
     repo_path = _find_repo_path()
+
+    if env_profile:
+        if os.path.isfile(env_profile):
+            return _load_yaml_profile(os.path.abspath(env_profile))
+        if not os.path.isdir(env_profile) and must_exist:
+            raise FileNotFoundError(
+                f"No se encontró el perfil declarado en {PROFILE_PATH_ENV}: {env_profile}"
+            )
+
+    if repo_path:
+        yaml_profile = os.path.join(repo_path, "profile.yaml")
+        if os.path.isfile(yaml_profile):
+            return _load_yaml_profile(yaml_profile)
 
     if not repo_path:
         if must_exist:
             raise FileNotFoundError(
-                "No se encontró guia-laboral. Define GUIA_LABORAL_PATH."
+                "No se encontró guia-laboral ni profile.yaml. "
+                f"Define GUIA_LABORAL_PATH o {PROFILE_PATH_ENV}."
             )
         return _default_profile()
 

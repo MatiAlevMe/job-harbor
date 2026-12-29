@@ -105,6 +105,19 @@ def _has_skill(text: str, skill: str) -> bool:
     return bool(re.search(pattern, text))
 
 
+def _vocabulary(profile: Profile) -> list[tuple[str, str]]:
+    """Terms detected in offers.
+
+    The default is the tech vocabulary. A declarative profile can declare its
+    own domain terms; without them, a non-tech profile would never match.
+    """
+    terms = profile.skill_vocabulary
+    if not terms:
+        return CORE_SKILLS_ORDERED
+    lowered = {term.lower(): term for term in terms}
+    return sorted(lowered.items(), key=lambda item: (-len(item[0]), item[0]))
+
+
 def _profile_skill_index(profile: Profile) -> dict[str, str]:
     """Skills claimed directly by cv/resume.
 
@@ -147,7 +160,7 @@ def assess_skills(job: Job, profile: Profile) -> SkillAssessment:
     evidence: list[str] = []
     gap_weights: dict[str, int] = {}
 
-    for skill_lower, skill in CORE_SKILLS_ORDERED:
+    for skill_lower, skill in _vocabulary(profile):
         if skill in NON_STACK_SKILLS or len(skill) <= 1:
             continue
         if not _has_skill(full_lower, skill_lower):
