@@ -106,6 +106,8 @@ evidence: [Citología: 250 a 450 láminas diarias]
 - `locations` defaults to the built-in list when omitted.
 - `empty_skill_score` (default `50`) is the technical score when no vocabulary term appears in the
   offer. Lower it for niche profiles so unrelated offers fall below the threshold.
+- `require_skill_match` (default `false`) marks an offer as ineligible when it contains no vocabulary
+  term at all. Use it for niche profiles that cannot afford unrelated offers in the digest.
 - `location_policy` replaces the hardcoded location rules for this profile:
 
 ```yaml

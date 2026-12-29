@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from ..model import Job, Profile
@@ -220,6 +220,13 @@ class KeywordMatcher:
     def evaluate(self, job: Job) -> ScoreBreakdown:
         eligibility: Eligibility = assess_eligibility(job, self.profile)
         skills: SkillAssessment = assess_skills(job, self.profile)
+        if self.profile.require_skill_match and skills.offer_total == 0:
+            eligibility = replace(
+                eligibility,
+                eligible=False,
+                reason="Sin skills del perfil",
+                modality_score=0,
+            )
         required_years = _required_years(job)
         seniority, seniority_tags = self._seniority_fit(job, required_years)
         compensation = _compensation_score(job.salary_range)

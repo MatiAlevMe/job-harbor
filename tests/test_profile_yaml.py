@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yaml
 
+from job_harbor.matcher.keyword import KeywordMatcher
 from job_harbor.matcher.skills import assess_skills
 from job_harbor.model import Job
 from job_harbor.profile.loader import PROFILE_PATH_ENV, load_profile
@@ -128,6 +129,42 @@ class YamlProfileTest(unittest.TestCase):
 
         self.assertEqual(20.0, profile.empty_skill_score)
         self.assertEqual(20.0, assessment.technical_score)
+
+    def test_require_skill_match_marks_unrelated_jobs_ineligible(self):
+        os.environ[PROFILE_PATH_ENV] = str(
+            self._write_profile(dict(PROFILE, require_skill_match=True))
+        )
+        profile = load_profile()
+
+        unrelated = KeywordMatcher(profile).evaluate(
+            Job(
+                title="Garzón",
+                company="Restaurante",
+                location="Viña del Mar",
+                description="Atención de mesas y limpieza del salón.",
+            )
+        )
+        self.assertFalse(unrelated.eligible)
+        self.assertEqual(0, unrelated.score)
+        self.assertIn("Sin skills", unrelated.reason)
+
+        related = KeywordMatcher(profile).evaluate(
+            Job(
+                title="Tecnóloga médica",
+                company="Laboratorio",
+                location="Viña del Mar",
+                description="Buscamos tecnóloga médica con experiencia en citología.",
+            )
+        )
+        self.assertTrue(related.eligible)
+
+    def test_invalid_require_skill_match_fails(self):
+        os.environ[PROFILE_PATH_ENV] = str(
+            self._write_profile(dict(PROFILE, require_skill_match="yes"))
+        )
+
+        with self.assertRaises(ValueError):
+            load_profile()
 
     def test_invalid_empty_skill_score_fails(self):
         os.environ[PROFILE_PATH_ENV] = str(

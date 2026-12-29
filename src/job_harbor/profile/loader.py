@@ -517,6 +517,11 @@ def _load_yaml_profile(path: str) -> Profile:
     empty_skill_score = _yaml_score(
         data.get("empty_skill_score"), "empty_skill_score", 50.0
     )
+    require_skill_match = data.get("require_skill_match", False)
+    if not isinstance(require_skill_match, bool):
+        raise ValueError(
+            f"El campo 'require_skill_match' de {path} debe ser booleano"
+        )
     location_policy = data.get("location_policy")
     if location_policy is None:
         location_policy = {}
@@ -547,6 +552,7 @@ def _load_yaml_profile(path: str) -> Profile:
         evidence=evidence,
         skill_vocabulary=vocabulary or list(skills),
         empty_skill_score=empty_skill_score,
+        require_skill_match=require_skill_match,
         location_policy=location_policy,
         profile_hash=hashlib.sha256(raw_bytes).hexdigest(),
     )
