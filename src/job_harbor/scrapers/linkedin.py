@@ -47,11 +47,25 @@ TECH_KEYWORDS = [
 
 
 class LinkedInScraper(Scraper):
+    def __init__(
+        self,
+        headless: bool = True,
+        http=None,
+        queries: Optional[list[tuple[str, str]]] = None,
+        title_keywords: Optional[list[str]] = None,
+    ):
+        super().__init__(headless=headless, http=http)
+        pairs = QUERIES if queries is None else queries
+        self.queries = [(str(query), str(location)) for query, location in pairs]
+        self.title_keywords = (
+            list(TECH_KEYWORDS) if title_keywords is None else list(title_keywords)
+        )
+
     def scrape(self, query: Optional[str] = None, limit: int = 20) -> list[Job]:
         jobs: list[Job] = []
         seen_urls = set()
 
-        search_specs = [(query, "Chile")] if query else QUERIES
+        search_specs = [(query, "Chile")] if query else self.queries
 
         for q, loc in search_specs:
             if len(jobs) >= limit:
@@ -175,7 +189,7 @@ class LinkedInScraper(Scraper):
             return None
 
         title_lower = title.lower()
-        if not any(k in title_lower for k in TECH_KEYWORDS):
+        if not any(k in title_lower for k in self.title_keywords):
             return None
 
         location_lower = location.lower()

@@ -69,6 +69,7 @@ cp .env.example .env
 | `JOB_HARBOR_RATE_LIMIT_DISABLED` | No | `1` disables rate limiting; use only for tests |
 | `JOB_HARBOR_COMPANIES_PATH` | No | Path to the private company registry; defaults to `config/companies.yaml` when that file exists |
 | `JOB_HARBOR_ATS_MAX_PER_COMPANY` | No | Maximum jobs fetched per company from direct ATS sources (default: `10`) |
+| `JOB_HARBOR_CONFIG_PATH` | No | Path to the runtime config; defaults to `config.yaml` at the repository root. A missing explicit path fails instead of silently using another profile's queries |
 | `JOB_HARBOR_ENGINE_SHA` | No | Engine commit recorded in `runs.engine_sha`; the workflow sets it from the `job-harbor` checkout |
 | `OLLAMA_BASE_URL` | No | Ollama endpoint (default: `http://localhost:11434`) |
 | `OLLAMA_MODEL` | No | Ollama model name (default: `phi4-mini`) |
@@ -98,6 +99,40 @@ missing. The private runner enables this mode and sets `JOB_HARBOR_EXPERIENCE_YE
 
 **Fallback:** Without required mode, if no `guia-laboral` repo is found, a minimal default profile is
 used. The fallback does not contain roles or role variants.
+
+## Search sources and queries
+
+`config.yaml` (or the file in `JOB_HARBOR_CONFIG_PATH`) declares which sources run and what each one
+searches. Every key is optional: omitted values fall back to the engine defaults, which preserve the
+original behavior of the scrapers.
+
+```yaml
+sources:
+  enabled: [remoteok, himalayas, remotive, getonboard, vacantesdigitales, jooble, linkedin, ats]
+  limit: 20
+  linkedin:
+    queries:
+      - [developer, Chile]
+      - [engineer, Remote]
+    title_keywords: [engineer, developer, qa]
+  jooble:
+    queries: [backend engineer, QA automation engineer]
+    exclude_title_words: [sales, nurse]
+preferences:
+  locations: [Viña del Mar, Valparaíso, Santiago]
+  min_match_score: 30
+```
+
+- Lists replace the default list; dictionaries merge with the defaults. A config that only tunes
+  Jooble keeps the LinkedIn defaults.
+- `sources.enabled` only accepts known source names; anything else fails the run.
+- `sources.limit` caps the offers requested per source.
+- `linkedin.queries` holds `[keyword, location]` pairs. `linkedin.title_keywords` decides which
+  titles survive the search card filter.
+- `jooble.exclude_title_words: []` disables the English non-tech title filter, which is required for
+  profiles outside software.
+- `preferences.locations` is informational for now; the matcher uses the locations declared in the
+  profile.
 
 ## Direct ATS sources
 

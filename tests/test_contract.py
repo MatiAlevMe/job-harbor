@@ -144,6 +144,35 @@ class ScraperContractTest(unittest.TestCase):
         job = JoobleScraper()._parse_job(entry)
         self.assertIsNotNone(job)
 
+    def test_scrapers_keep_defaults_without_config(self):
+        from job_harbor.scrapers.jooble import JoobleScraper
+        from job_harbor.scrapers.linkedin import LinkedInScraper
+
+        linkedin = LinkedInScraper()
+        jooble = JoobleScraper()
+
+        self.assertEqual(QUERIES, linkedin.queries)
+        self.assertEqual(TECH_KEYWORDS, linkedin.title_keywords)
+        self.assertEqual(SEARCH_QUERIES, jooble.queries)
+        self.assertEqual(NON_TECH_TITLE_WORDS, jooble.exclude_title_words)
+
+    def test_linkedin_accepts_config_overrides(self):
+        from job_harbor.scrapers.linkedin import LinkedInScraper
+
+        scraper = LinkedInScraper(title_keywords=["tecnólogo"])
+
+        self.assertIsNotNone(scraper._parse_card(_linkedin_card("Tecnólogo Médico")))
+        self.assertIsNone(scraper._parse_card(_linkedin_card("Backend Engineer")))
+
+    def test_jooble_accepts_config_overrides(self):
+        from job_harbor.scrapers.jooble import JoobleScraper
+
+        scraper = JoobleScraper(queries=["vendedora"], exclude_title_words=[])
+
+        entry = dict(JOOBLE_ENTRY, title="Sales Assistant")
+        self.assertIsNotNone(scraper._parse_job(entry))
+        self.assertEqual(["vendedora"], scraper.queries)
+
 
 class MatcherContractTest(unittest.TestCase):
     def test_keyword_weights_are_frozen(self):

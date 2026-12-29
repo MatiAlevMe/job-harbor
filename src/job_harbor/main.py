@@ -7,7 +7,6 @@ import sys
 import argparse
 import time
 import uuid
-import yaml
 from pathlib import Path
 from typing import Optional
 
@@ -29,6 +28,11 @@ from .matcher import (
     integrate_filter,
 )
 from . import db
+from .run_config import (
+    SOURCE_ORDER,
+    ensure_config,
+    load_config,
+)
 
 if sys.platform == "win32":
     for _stream in (sys.stdout, sys.stderr):
@@ -39,7 +43,16 @@ if sys.platform == "win32":
 
 console = Console()
 
-CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config.yaml"
+SOURCE_FACTORIES = {
+    "remoteok": RemoteOKScraper,
+    "himalayas": HimalayasScraper,
+    "remotive": RemotiveScraper,
+    "getonboard": GetOnBoardScraper,
+    "vacantesdigitales": VacantesDigitalesScraper,
+    "jooble": JoobleScraper,
+    "linkedin": LinkedInScraper,
+}
+
 DOTENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
 
 
@@ -51,37 +64,6 @@ def _load_dotenv():
                 if line and not line.startswith("#") and "=" in line:
                     key, val = line.split("=", 1)
                     os.environ.setdefault(key.strip(), val.strip())
-
-
-def _load_config() -> dict:
-    defaults = {
-        "preferences": {
-            "locations": [
-                "Viña del Mar", "Valparaíso", "Reñaca", "Santiago",
-                "Remoto Chile", "Remoto Mundial",
-            ],
-            "min_match_score": 30,
-        }
-    }
-    if CONFIG_PATH.exists():
-        with open(CONFIG_PATH, encoding="utf-8") as f:
-            return {**defaults, **yaml.safe_load(f)}
-    return defaults
-
-
-def _save_default_config():
-    defaults = {
-        "preferences": {
-            "locations": [
-                "Viña del Mar", "Valparaíso", "Reñaca", "Santiago",
-                "Remoto Chile", "Remoto Mundial",
-            ],
-            "min_match_score": 30,
-        }
-    }
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        yaml.dump(defaults, f, allow_unicode=True, sort_keys=False)
-    console.print(f"[dim]Config created at {CONFIG_PATH}[/dim]")
 
 
 def _select_llm_candidates(
@@ -277,10 +259,8 @@ def _apply_llm_result(
 
 def cmd_run(llm: Optional[str] = None):
     _load_dotenv()
-    if not CONFIG_PATH.exists():
-        _save_default_config()
-
-    config = _load_config()
+    path = ensure_config()
+    config = load_config(path)
     db.init_db()
 
     with console.status("[bold cyan]Loading profile...") as status:
@@ -303,16 +283,34 @@ def cmd_run(llm: Optional[str] = None):
         raise
     ats_scraper: Optional[ATSScraper] = None
 
-    scrapers = [
-        RemoteOKScraper(),
-        HimalayasScraper(),
-        RemotiveScraper(),
-        GetOnBoardScraper(),
-        VacantesDigitalesScraper(),
-        JoobleScraper(),
-        LinkedInScraper(),
-    ]
-    if companies:
+    sources_config = config.get("sources") or {}
+    enabled = sources_config.get("enabled", list(SOURCE_ORDER))
+    search_limit = int(sources_config.get("limit", 20))
+
+    scrapers = []
+    for name in enabled:
+        if name == "ats":
+            continue
+        options = sources_config.get(name) or {}
+        factory = SOURCE_FACTORIES[name]
+        if name == "linkedin":
+            scrapers.append(
+                factory(
+                    queries=options.get("queries"),
+                    title_keywords=options.get("title_keywords"),
+                )
+            )
+        elif name == "jooble":
+            scrapers.append(
+                factory(
+                    queries=options.get("queries"),
+                    exclude_title_words=options.get("exclude_title_words"),
+                )
+            )
+        else:
+            scrapers.append(factory())
+
+    if companies and "ats" in enabled:
         ats_scraper = ATSScraper(companies)
         scrapers.append(ats_scraper)
         console.print(
@@ -326,7 +324,7 @@ def cmd_run(llm: Optional[str] = None):
             jobs = (
                 scraper.scrape()
                 if scraper is ats_scraper
-                else scraper.scrape(limit=20)
+                else scraper.scrape(limit=search_limit)
             )
             all_jobs.extend(jobs)
             source_stats.append({"name": scraper.name, "count": len(jobs)})

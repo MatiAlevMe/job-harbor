@@ -31,6 +31,21 @@ NON_TECH_TITLE_WORDS = [
 
 
 class JoobleScraper(Scraper):
+    def __init__(
+        self,
+        headless: bool = True,
+        http=None,
+        queries: Optional[list[str]] = None,
+        exclude_title_words: Optional[list[str]] = None,
+    ):
+        super().__init__(headless=headless, http=http)
+        self.queries = list(SEARCH_QUERIES) if queries is None else list(queries)
+        self.exclude_title_words = (
+            list(NON_TECH_TITLE_WORDS)
+            if exclude_title_words is None
+            else list(exclude_title_words)
+        )
+
     def scrape(self, query: Optional[str] = None, limit: int = 20) -> list[Job]:
         api_key = os.environ.get("JOOBLE_API_KEY", "")
         if not api_key:
@@ -39,7 +54,7 @@ class JoobleScraper(Scraper):
         jobs: list[Job] = []
         seen_ids: set[str] = set()
 
-        queries = [query] if query else SEARCH_QUERIES
+        queries = [query] if query else self.queries
         per_query = max(3, limit // len(queries) + 1) if not query else limit
 
         for q in queries:
@@ -85,7 +100,7 @@ class JoobleScraper(Scraper):
             return None
 
         title_lower = title.lower()
-        if any(w in title_lower for w in NON_TECH_TITLE_WORDS):
+        if any(w in title_lower for w in self.exclude_title_words):
             return None
 
         remote = "remote" in location.lower() or "remoto" in location.lower()
