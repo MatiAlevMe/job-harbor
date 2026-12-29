@@ -165,6 +165,18 @@ preferences:
 - `preferences.locations` is informational for now; the matcher uses the locations declared in the
   profile.
 
+`sources.chiletrabajos` is opt-in: it is not part of the default `enabled` list and it requires at
+least one query. `region` is the board's numeric region code (`1014` is Valparaíso). The scraper
+fetches the first few detail pages to replace the search snippet with the full description.
+
+```yaml
+sources:
+  enabled: [chiletrabajos]
+  chiletrabajos:
+    queries: [tecnólogo médico, citología, vendedora]
+    region: 1014
+```
+
 ## Direct ATS sources
 
 The engine can query company job boards directly through Greenhouse, Lever, Ashby, Workable and

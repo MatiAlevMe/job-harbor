@@ -34,8 +34,13 @@ SOURCE_ORDER = [
     "vacantesdigitales",
     "jooble",
     "linkedin",
+    "chiletrabajos",
     "ats",
 ]
+
+# Chiletrabajos is general-purpose and opt-in: enabling it by default would
+# change the behavior of existing checkouts.
+DEFAULT_ENABLED = [name for name in SOURCE_ORDER if name != "chiletrabajos"]
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "preferences": {
@@ -43,7 +48,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "min_match_score": 30,
     },
     "sources": {
-        "enabled": list(SOURCE_ORDER),
+        "enabled": list(DEFAULT_ENABLED),
         "limit": 20,
         "linkedin": {
             "queries": [list(pair) for pair in QUERIES],
@@ -52,6 +57,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "jooble": {
             "queries": list(SEARCH_QUERIES),
             "exclude_title_words": list(NON_TECH_TITLE_WORDS),
+        },
+        "chiletrabajos": {
+            "queries": [],
+            "region": None,
         },
     },
 }
@@ -75,7 +84,7 @@ def _merge(base: dict, override: dict) -> dict:
 
 def _validate_sources(config: dict) -> None:
     sources = config.get("sources") or {}
-    enabled = sources.get("enabled", SOURCE_ORDER)
+    enabled = sources.get("enabled", DEFAULT_ENABLED)
     if not isinstance(enabled, list):
         raise ValueError("sources.enabled debe ser una lista de fuentes")
     unknown = [name for name in enabled if name not in SOURCE_ORDER]
@@ -83,11 +92,17 @@ def _validate_sources(config: dict) -> None:
         raise ValueError(
             "Fuentes desconocidas en config: " + ", ".join(str(name) for name in unknown)
         )
-    for name in ("linkedin", "jooble"):
+    for name in ("linkedin", "jooble", "chiletrabajos"):
         options = sources.get(name) or {}
         queries = options.get("queries")
         if queries is not None and not isinstance(queries, list):
             raise ValueError(f"sources.{name}.queries debe ser una lista")
+    if "chiletrabajos" in enabled:
+        queries = (sources.get("chiletrabajos") or {}).get("queries") or []
+        if not queries:
+            raise ValueError(
+                "sources.chiletrabajos requiere al menos una query cuando está habilitada"
+            )
 
 
 def ensure_config() -> Path:

@@ -10,6 +10,7 @@ import yaml
 from job_harbor.run_config import (
     CONFIG_PATH_ENV,
     DEFAULT_CONFIG,
+    DEFAULT_ENABLED,
     SOURCE_ORDER,
     ensure_config,
     load_config,
@@ -39,7 +40,7 @@ class RunConfigTest(unittest.TestCase):
     def test_defaults_match_frozen_behavior(self):
         config = load_config(self.dir / "missing.yaml")
 
-        self.assertEqual(SOURCE_ORDER, list(config["sources"]["enabled"]))
+        self.assertEqual(DEFAULT_ENABLED, list(config["sources"]["enabled"]))
         self.assertEqual(
             QUERIES,
             [tuple(pair) for pair in config["sources"]["linkedin"]["queries"]],
@@ -82,6 +83,32 @@ class RunConfigTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             load_config(path)
+
+    def test_chiletrabajos_is_opt_in(self):
+        config = load_config(self.dir / "missing.yaml")
+
+        self.assertIn("chiletrabajos", SOURCE_ORDER)
+        self.assertNotIn("chiletrabajos", config["sources"]["enabled"])
+
+    def test_chiletrabajos_requires_queries_when_enabled(self):
+        path = self._write({"sources": {"enabled": ["chiletrabajos"]}})
+
+        with self.assertRaises(ValueError):
+            load_config(path)
+
+    def test_chiletrabajos_queries_and_region_are_kept(self):
+        path = self._write(
+            {
+                "sources": {
+                    "enabled": ["chiletrabajos"],
+                    "chiletrabajos": {"queries": ["vendedora"], "region": 1014},
+                }
+            }
+        )
+        config = load_config(path)
+
+        self.assertEqual(["vendedora"], config["sources"]["chiletrabajos"]["queries"])
+        self.assertEqual(1014, config["sources"]["chiletrabajos"]["region"])
 
     def test_missing_env_path_fails_loudly(self):
         os.environ[CONFIG_PATH_ENV] = str(self.dir / "nope.yaml")

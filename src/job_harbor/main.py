@@ -17,7 +17,7 @@ from rich.markdown import Markdown
 
 from .model import Job
 from .profile import load_profile
-from .scrapers import RemoteOKScraper, HimalayasScraper, RemotiveScraper, GetOnBoardScraper, VacantesDigitalesScraper, JoobleScraper, LinkedInScraper
+from .scrapers import RemoteOKScraper, HimalayasScraper, RemotiveScraper, GetOnBoardScraper, VacantesDigitalesScraper, JoobleScraper, LinkedInScraper, ChiletrabajosScraper
 from .scrapers.ats import ATSScraper, CompanyRegistryError, load_companies
 from .matcher import (
     KeywordMatcher,
@@ -29,7 +29,7 @@ from .matcher import (
 )
 from . import db
 from .run_config import (
-    SOURCE_ORDER,
+    DEFAULT_ENABLED,
     ensure_config,
     load_config,
 )
@@ -51,6 +51,7 @@ SOURCE_FACTORIES = {
     "vacantesdigitales": VacantesDigitalesScraper,
     "jooble": JoobleScraper,
     "linkedin": LinkedInScraper,
+    "chiletrabajos": ChiletrabajosScraper,
 }
 
 DOTENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
@@ -287,7 +288,7 @@ def cmd_run(llm: Optional[str] = None):
     ats_scraper: Optional[ATSScraper] = None
 
     sources_config = config.get("sources") or {}
-    enabled = sources_config.get("enabled", list(SOURCE_ORDER))
+    enabled = sources_config.get("enabled", list(DEFAULT_ENABLED))
     search_limit = int(sources_config.get("limit", 20))
 
     scrapers = []
@@ -308,6 +309,13 @@ def cmd_run(llm: Optional[str] = None):
                 factory(
                     queries=options.get("queries"),
                     exclude_title_words=options.get("exclude_title_words"),
+                )
+            )
+        elif name == "chiletrabajos":
+            scrapers.append(
+                factory(
+                    queries=options.get("queries"),
+                    region=options.get("region"),
                 )
             )
         else:
