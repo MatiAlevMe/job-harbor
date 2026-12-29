@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
+from typing import Optional
 
-from ..model import Job
+from ..model import Job, Profile
 
 COUNTRY_NAMES = [
     "usa",
@@ -127,9 +129,108 @@ class Eligibility:
     remote_scope: str
     modality_score: int
     country: str = ""
+    min_score_gate: Optional[int] = None
 
 
-def assess_eligibility(job: Job) -> Eligibility:
+def _fold(text: str) -> str:
+    """Lowercase and strip accents for location comparisons."""
+    normalized = unicodedata.normalize("NFKD", text or "")
+    return normalized.encode("ascii", "ignore").decode().lower()
+
+
+def _policy_eligibility(
+    policy: dict,
+    work_mode: str,
+    scope: str,
+    location_lower: str,
+    in_chile: bool,
+    in_santiago: bool,
+    country: str,
+) -> Eligibility:
+    """Apply a per-profile location policy instead of the hardcoded rules."""
+    if work_mode == "remote":
+        if scope.startswith("country:") and not in_chile:
+            return Eligibility(
+                eligible=False,
+                reason=f"No elegible: remoto restringido a {country or 'otro país'}",
+                work_mode=work_mode,
+                remote_scope=scope,
+                modality_score=0,
+                country=country,
+            )
+        score = policy.get("remote")
+        if score is None or score is False:
+            return Eligibility(
+                eligible=False,
+                reason="No elegible: remoto no habilitado para este perfil",
+                work_mode=work_mode,
+                remote_scope=scope,
+                modality_score=0,
+                country=country,
+            )
+        return Eligibility(
+            True, "Remoto (perfil)", work_mode, scope, int(score), country
+        )
+
+    label = "Híbrido" if work_mode == "hybrid" else "Presencial"
+    folded_location = _fold(location_lower)
+    for area in policy.get("onsite_areas") or []:
+        names = area.get("names") or []
+        if any(_fold(str(name)) in folded_location for name in names):
+            return Eligibility(
+                eligible=True,
+                reason=f"{label} {names[0]}",
+                work_mode=work_mode,
+                remote_scope=scope,
+                modality_score=int(area.get("score", 50)),
+                country=country,
+            )
+
+    if in_santiago:
+        santiago = policy.get("santiago") or {}
+        min_score = santiago.get("min_score")
+        if min_score is not None:
+            return Eligibility(
+                eligible=True,
+                reason=f"{label} Santiago (score ≥ {min_score})",
+                work_mode=work_mode,
+                remote_scope=scope,
+                modality_score=int(santiago.get("score", 40)),
+                country=country,
+                min_score_gate=int(min_score),
+            )
+
+    other_chile = policy.get("other_chile")
+    if in_chile and other_chile not in (None, False):
+        return Eligibility(
+            eligible=True,
+            reason=f"{label} otra ciudad de Chile",
+            work_mode=work_mode,
+            remote_scope=scope,
+            modality_score=int(other_chile),
+            country=country,
+        )
+
+    if country and not in_chile:
+        return Eligibility(
+            eligible=False,
+            reason=f"No elegible: {label.lower()} fuera de Chile ({country})",
+            work_mode=work_mode,
+            remote_scope=scope,
+            modality_score=0,
+            country=country,
+        )
+    return Eligibility(
+        eligible=False,
+        reason="No elegible: fuera de las ubicaciones del perfil",
+        work_mode=work_mode,
+        remote_scope=scope,
+        modality_score=0,
+        country=country,
+    )
+
+
+def assess_eligibility(job: Job, profile: Optional[Profile] = None) -> Eligibility:
     location = (job.location or "").strip()
     location_lower = location.lower()
     title_lower = (job.title or "").lower()
@@ -167,6 +268,18 @@ def assess_eligibility(job: Job) -> Eligibility:
         scope = f"country:{country}"
     else:
         scope = "unknown"
+
+    policy = (profile.location_policy if profile else None) or {}
+    if policy:
+        return _policy_eligibility(
+            policy,
+            work_mode,
+            scope,
+            location_lower,
+            in_chile,
+            in_santiago,
+            country,
+        )
 
     if work_mode == "remote":
         if scope.startswith("country:") and not in_chile:

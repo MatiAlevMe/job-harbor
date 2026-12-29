@@ -104,6 +104,22 @@ evidence: [Citología: 250 a 450 láminas diarias]
   profile never inherits the software vocabulary.
 - `experience_years` defaults to `JOB_HARBOR_EXPERIENCE_YEARS` and then to `1.5`.
 - `locations` defaults to the built-in list when omitted.
+- `location_policy` replaces the hardcoded location rules for this profile:
+
+```yaml
+location_policy:
+  onsite_areas:            # first match wins; accents are ignored
+    - {names: [Reñaca], score: 100}
+    - {names: [Viña del Mar], score: 96}
+    - {names: [Concón], score: 92}
+    - {names: [Valparaíso], score: 88}
+    - {names: [Quilpué, Villa Alemana], score: 78}
+  other_chile: false       # false rejects any other Chilean city
+  santiago: {min_score: 85, score: 40}   # eligible only if the final score reaches the gate
+  remote: 80               # false disables remote; a number is its modality score
+```
+
+Profiles without `location_policy` keep the original rules.
 - The file hash is the profile hash, so the LLM cache invalidates when the profile changes.
 
 **2. `guia-laboral` AsciiDoc (the original flow).** The source files are:

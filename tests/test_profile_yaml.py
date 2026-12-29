@@ -112,6 +112,28 @@ class YamlProfileTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_profile()
 
+    def test_location_policy_is_loaded_and_validated(self):
+        data = dict(
+            PROFILE,
+            location_policy={
+                "onsite_areas": [{"names": ["Reñaca"], "score": 100}],
+                "santiago": {"min_score": 85, "score": 40},
+                "remote": 80,
+            },
+        )
+        os.environ[PROFILE_PATH_ENV] = str(self._write_profile(data))
+
+        profile = load_profile()
+
+        self.assertEqual(data["location_policy"], profile.location_policy)
+
+        bad = self._write_profile(
+            {"name": "Perfil", "skills": ["Citología"], "location_policy": []}
+        )
+        os.environ[PROFILE_PATH_ENV] = str(bad)
+        with self.assertRaises(ValueError):
+            load_profile()
+
     def test_declared_vocabulary_is_used_by_the_matcher(self):
         os.environ[PROFILE_PATH_ENV] = str(self._write_profile(PROFILE))
         profile = load_profile()

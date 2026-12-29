@@ -500,6 +500,11 @@ def _load_yaml_profile(path: str) -> Profile:
     vocabulary = _string_list(data.get("skill_vocabulary"), "skill_vocabulary")
     locations = _string_list(data.get("locations"), "locations")
     experience_years = _yaml_experience_years(data.get("experience_years"))
+    location_policy = data.get("location_policy")
+    if location_policy is None:
+        location_policy = {}
+    if not isinstance(location_policy, dict):
+        raise ValueError(f"El campo 'location_policy' de {path} debe ser un mapa")
 
     return Profile(
         name=name,
@@ -524,6 +529,7 @@ def _load_yaml_profile(path: str) -> Profile:
         ),
         evidence=evidence,
         skill_vocabulary=vocabulary or list(skills),
+        location_policy=location_policy,
         profile_hash=hashlib.sha256(raw_bytes).hexdigest(),
     )
 

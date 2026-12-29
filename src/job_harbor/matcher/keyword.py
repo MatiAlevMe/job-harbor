@@ -218,7 +218,7 @@ class KeywordMatcher:
         return max(0.0, min(100.0, 100.0 - penalty)), tags
 
     def evaluate(self, job: Job) -> ScoreBreakdown:
-        eligibility: Eligibility = assess_eligibility(job)
+        eligibility: Eligibility = assess_eligibility(job, self.profile)
         skills: SkillAssessment = assess_skills(job, self.profile)
         required_years = _required_years(job)
         seniority, seniority_tags = self._seniority_fit(job, required_years)
@@ -233,7 +233,14 @@ class KeywordMatcher:
             + self.WEIGHTS["compensation"] * compensation
             + self.WEIGHTS["recency"] * recency
         )
-        score = 0.0 if not eligibility.eligible else round(composite)
+        eligible = eligibility.eligible
+        eligibility_reason = eligibility.reason
+        score = round(composite) if eligible else 0.0
+        gate = eligibility.min_score_gate
+        if eligible and gate is not None and score < gate:
+            eligible = False
+            score = 0.0
+            eligibility_reason = f"Santiago requiere score ≥ {gate}"
         cap = experience_cap(required_years, self.profile.experience_years)
 
         reason_parts: list[str] = []
@@ -247,14 +254,14 @@ class KeywordMatcher:
             reason_parts.append(f"Evidencia: {', '.join(skills.evidence[:2])}")
         if cap is not None:
             reason_parts.append(f"Tope {cap:.0f} ({required_years}/{self.profile.experience_years:g}x exp)")
-        if eligibility.eligible and compensation >= 80:
+        if eligible and compensation >= 80:
             reason_parts.append("Salario")
-        if eligibility.eligible and recency >= 80:
+        if eligible and recency >= 80:
             reason_parts.append("Reciente")
 
         reason = " | ".join(reason_parts) if reason_parts else "General match"
-        if not eligibility.eligible:
-            reason = f"No elegible: {eligibility.reason}"
+        if not eligible:
+            reason = f"No elegible: {eligibility_reason}"
 
         breakdown = ScoreBreakdown(
             score=score,
@@ -263,8 +270,8 @@ class KeywordMatcher:
             modality=float(eligibility.modality_score),
             compensation=compensation,
             recency=recency,
-            eligible=eligibility.eligible,
-            eligibility_reason=eligibility.reason,
+            eligible=eligible,
+            eligibility_reason=eligibility_reason,
             work_mode=eligibility.work_mode,
             remote_scope=eligibility.remote_scope,
             skills_found=skills.found,

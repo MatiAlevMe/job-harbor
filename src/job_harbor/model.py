@@ -18,6 +18,8 @@ class Profile:
     raw_text: str = ""
     project_stacks: dict[str, list[str]] = field(default_factory=dict)
     evidence: list[str] = field(default_factory=list)
+    skill_vocabulary: list[str] = field(default_factory=list)
+    location_policy: dict = field(default_factory=dict)
     profile_hash: str = ""
 
 
