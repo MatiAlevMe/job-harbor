@@ -112,6 +112,31 @@ class YamlProfileTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_profile()
 
+    def test_empty_skill_score_is_loaded_and_used(self):
+        os.environ[PROFILE_PATH_ENV] = str(
+            self._write_profile(dict(PROFILE, empty_skill_score=20))
+        )
+        profile = load_profile()
+        job = Job(
+            title="Garzón",
+            company="Restaurante",
+            location="Viña del Mar",
+            description="Atención de mesas y limpieza del salón.",
+        )
+
+        assessment = assess_skills(job, profile)
+
+        self.assertEqual(20.0, profile.empty_skill_score)
+        self.assertEqual(20.0, assessment.technical_score)
+
+    def test_invalid_empty_skill_score_fails(self):
+        os.environ[PROFILE_PATH_ENV] = str(
+            self._write_profile(dict(PROFILE, empty_skill_score=120))
+        )
+
+        with self.assertRaises(ValueError):
+            load_profile()
+
     def test_location_policy_is_loaded_and_validated(self):
         data = dict(
             PROFILE,

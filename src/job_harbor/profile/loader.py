@@ -447,6 +447,20 @@ def _yaml_experience_years(raw: object) -> float:
     return value if value >= 0 else _get_experience_years()
 
 
+def _yaml_score(raw: object, field: str, default: float) -> float:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"El campo '{field}' del perfil debe ser un número")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"El campo '{field}' del perfil debe ser un número") from exc
+    if not 0 <= value <= 100:
+        raise ValueError(f"El campo '{field}' debe estar entre 0 y 100")
+    return value
+
+
 def _render_profile_text(
     name: str,
     title: str,
@@ -500,6 +514,9 @@ def _load_yaml_profile(path: str) -> Profile:
     vocabulary = _string_list(data.get("skill_vocabulary"), "skill_vocabulary")
     locations = _string_list(data.get("locations"), "locations")
     experience_years = _yaml_experience_years(data.get("experience_years"))
+    empty_skill_score = _yaml_score(
+        data.get("empty_skill_score"), "empty_skill_score", 50.0
+    )
     location_policy = data.get("location_policy")
     if location_policy is None:
         location_policy = {}
@@ -529,6 +546,7 @@ def _load_yaml_profile(path: str) -> Profile:
         ),
         evidence=evidence,
         skill_vocabulary=vocabulary or list(skills),
+        empty_skill_score=empty_skill_score,
         location_policy=location_policy,
         profile_hash=hashlib.sha256(raw_bytes).hexdigest(),
     )

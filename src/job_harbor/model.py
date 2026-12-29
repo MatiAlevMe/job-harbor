@@ -19,6 +19,7 @@ class Profile:
     project_stacks: dict[str, list[str]] = field(default_factory=dict)
     evidence: list[str] = field(default_factory=list)
     skill_vocabulary: list[str] = field(default_factory=list)
+    empty_skill_score: float = 50.0
     location_policy: dict = field(default_factory=dict)
     profile_hash: str = ""
 

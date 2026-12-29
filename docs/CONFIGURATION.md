@@ -104,6 +104,8 @@ evidence: [Citología: 250 a 450 láminas diarias]
   profile never inherits the software vocabulary.
 - `experience_years` defaults to `JOB_HARBOR_EXPERIENCE_YEARS` and then to `1.5`.
 - `locations` defaults to the built-in list when omitted.
+- `empty_skill_score` (default `50`) is the technical score when no vocabulary term appears in the
+  offer. Lower it for niche profiles so unrelated offers fall below the threshold.
 - `location_policy` replaces the hardcoded location rules for this profile:
 
 ```yaml

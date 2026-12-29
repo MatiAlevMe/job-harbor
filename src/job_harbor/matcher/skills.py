@@ -187,7 +187,8 @@ def assess_skills(job: Job, profile: Profile) -> SkillAssessment:
             gap_weights[skill] = weight
 
     if total_weight <= 0:
-        return SkillAssessment(technical_score=50.0, offer_total=0)
+        score = max(0.0, min(100.0, float(profile.empty_skill_score)))
+        return SkillAssessment(technical_score=score, offer_total=0)
 
     gap.sort(key=lambda item: (-gap_weights.get(item, 0), item.lower()))
     technical = round(100.0 * matched_weight / total_weight, 1)
