@@ -18,9 +18,8 @@ from .ollama import OllamaProvider
 from .opencode_go import OpenCodeGoProvider
 
 DEFAULT_GEMINI_MODELS = [
-    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-3.8-flash",
 ]
 DEFAULT_OPENCODE_MODELS = [
     "mimo-v2.6-flash",
