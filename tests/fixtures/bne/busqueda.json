@@ -1,0 +1,72 @@
+{
+  "content": [
+    {
+      "id": 900001,
+      "codigoOferta": "2026-900001",
+      "empresario": {
+        "idEmpresario": 1,
+        "nombreComercial": "Comercial Aurora Limitada",
+        "logotipo": null
+      },
+      "nombrePuesto": "Vendedor/a de tienda",
+      "region": {"id": 375, "nombre": "Valparaíso"},
+      "comuna": {"id": 1058, "nombre": "Valparaíso"},
+      "rangoSalarial": null,
+      "jornadaLaboral": {"id": 9, "nombre": "Jornada Completa"},
+      "tipoTrabajo": {"id": 1, "nombre": "Presencial"},
+      "fechaPublicacion": "2026-12-28",
+      "descripcion": "Atención de clientes en sala y reposición de productos.\n  Manejo de caja y cierre de turno."
+    },
+    {
+      "id": 900002,
+      "codigoOferta": "2026-900002",
+      "empresario": {
+        "idEmpresario": 2,
+        "nombreComercial": "Servicios Andinos SpA",
+        "logotipo": null
+      },
+      "nombrePuesto": "Ejecutivo/a de ventas telefónicas",
+      "region": {"id": 375, "nombre": "Valparaíso"},
+      "comuna": {"id": 1059, "nombre": "Viña del Mar"},
+      "rangoSalarial": "$700.000 - $900.000",
+      "jornadaLaboral": {"id": 9, "nombre": "Jornada Completa"},
+      "tipoTrabajo": {"id": 2, "nombre": "Teletrabajo"},
+      "fechaPublicacion": "2026-12-27",
+      "descripcion": "Prospección de clientes por teléfono y seguimiento de cartera."
+    },
+    {
+      "id": 900003,
+      "codigoOferta": "2026-900003",
+      "empresario": {
+        "idEmpresario": 3,
+        "nombreComercial": "Sin Título SpA",
+        "logotipo": null
+      },
+      "nombrePuesto": "",
+      "region": {"id": 375, "nombre": "Valparaíso"},
+      "comuna": {"id": 1060, "nombre": "Quilpué"},
+      "rangoSalarial": null,
+      "jornadaLaboral": {"id": 9, "nombre": "Jornada Completa"},
+      "tipoTrabajo": {"id": 1, "nombre": "Presencial"},
+      "fechaPublicacion": "2026-12-26",
+      "descripcion": "Oferta sin título: se descarta."
+    }
+  ],
+  "pageable": {
+    "pageNumber": 0,
+    "pageSize": 3,
+    "sort": [],
+    "offset": 0,
+    "paged": true,
+    "unpaged": false
+  },
+  "totalElements": 3,
+  "totalPages": 1,
+  "last": true,
+  "size": 3,
+  "number": 0,
+  "sort": [],
+  "numberOfElements": 3,
+  "first": true,
+  "empty": false
+}

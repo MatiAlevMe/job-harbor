@@ -7,6 +7,7 @@ from .vacantes_digitales import VacantesDigitalesScraper
 from .jooble import JoobleScraper
 from .linkedin import LinkedInScraper
 from .chiletrabajos import ChiletrabajosScraper
+from .bne import BNEScraper
 
 __all__ = [
     "Scraper",
@@ -18,4 +19,5 @@ __all__ = [
     "JoobleScraper",
     "LinkedInScraper",
     "ChiletrabajosScraper",
+    "BNEScraper",
 ]
