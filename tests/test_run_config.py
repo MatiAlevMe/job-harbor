@@ -53,6 +53,9 @@ class RunConfigTest(unittest.TestCase):
             NON_TECH_TITLE_WORDS,
             config["sources"]["jooble"]["exclude_title_words"],
         )
+        self.assertEqual([], config["sources"]["bne"]["queries"])
+        self.assertIsNone(config["sources"]["bne"]["region"])
+        self.assertEqual([], config["sources"]["computrabajo"]["queries"])
         self.assertEqual(20, config["sources"]["limit"])
         self.assertEqual(30, config["preferences"]["min_match_score"])
 
@@ -79,7 +82,7 @@ class RunConfigTest(unittest.TestCase):
         self.assertEqual(30, config["preferences"]["min_match_score"])
 
     def test_unknown_source_is_rejected(self):
-        path = self._write({"sources": {"enabled": ["remotive", "computrabajo"]}})
+        path = self._write({"sources": {"enabled": ["remotive", "indeed"]}})
 
         with self.assertRaises(ValueError):
             load_config(path)
@@ -89,6 +92,68 @@ class RunConfigTest(unittest.TestCase):
 
         self.assertIn("chiletrabajos", SOURCE_ORDER)
         self.assertNotIn("chiletrabajos", config["sources"]["enabled"])
+
+    def test_chilean_sources_are_opt_in(self):
+        config = load_config(self.dir / "missing.yaml")
+
+        for name in ("bne", "computrabajo"):
+            self.assertIn(name, SOURCE_ORDER)
+            self.assertNotIn(name, DEFAULT_ENABLED)
+            self.assertNotIn(name, config["sources"]["enabled"])
+
+    def test_bne_requires_queries_when_enabled(self):
+        path = self._write({"sources": {"enabled": ["bne"]}})
+
+        with self.assertRaises(ValueError):
+            load_config(path)
+
+    def test_computrabajo_requires_queries_when_enabled(self):
+        path = self._write({"sources": {"enabled": ["computrabajo"]}})
+
+        with self.assertRaises(ValueError):
+            load_config(path)
+
+    def test_bne_queries_and_region_are_kept(self):
+        path = self._write(
+            {
+                "sources": {
+                    "enabled": ["bne"],
+                    "bne": {"queries": ["vendedor"], "region": 375},
+                }
+            }
+        )
+        config = load_config(path)
+
+        self.assertEqual(["vendedor"], config["sources"]["bne"]["queries"])
+        self.assertEqual(375, config["sources"]["bne"]["region"])
+
+    def test_bne_region_must_be_an_integer(self):
+        path = self._write(
+            {
+                "sources": {
+                    "enabled": ["bne"],
+                    "bne": {"queries": ["vendedor"], "region": "valparaiso"},
+                }
+            }
+        )
+
+        with self.assertRaises(ValueError):
+            load_config(path)
+
+    def test_computrabajo_queries_are_kept(self):
+        path = self._write(
+            {
+                "sources": {
+                    "enabled": ["computrabajo"],
+                    "computrabajo": {"queries": ["vendedor"]},
+                }
+            }
+        )
+        config = load_config(path)
+
+        self.assertEqual(
+            ["vendedor"], config["sources"]["computrabajo"]["queries"]
+        )
 
     def test_chiletrabajos_requires_queries_when_enabled(self):
         path = self._write({"sources": {"enabled": ["chiletrabajos"]}})

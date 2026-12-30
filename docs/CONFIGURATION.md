@@ -215,6 +215,30 @@ sources:
     region: 1014
 ```
 
+`bne` and `computrabajo` are also opt-in and also require at least one query. They cover the same
+general Chilean market with different inventories:
+
+```yaml
+sources:
+  enabled: [bne, computrabajo]
+  bne:
+    queries: [vendedor, tecnólogo médico]
+    region: 375
+  computrabajo:
+    queries: [vendedor, tecnólogo médico]
+```
+
+- `bne` reads the board's JSON search API (`POST /api/ofertas/busqueda`) with one request per query.
+  `region` is the numeric region id; `375` is Valparaíso and the default. Descriptions come from the
+  search payload and the public URL is `https://www.bne.gob.cl/ofertas/{id}`.
+- `computrabajo` reads the HTML search page at `/trabajo-de-{keyword}-en-valparaiso` and parses one
+  card per offer. The list carries no snippet, so the description is built from title, company and
+  location; relative dates ("Hace 2 horas", "Ayer") become ISO dates. Only the public HTML is
+  fetched: the endpoints disallowed by robots (`/_services/`, `/Ajax/`) are never called.
+- Computrabajo can fall back to national results when the region has no matches; the location policy
+  in the matcher decides which locations are acceptable.
+- An enabled opt-in source without queries fails the run instead of searching with an empty list.
+
 ## Generic OpenAI-compatible provider (Groq)
 
 Any service with the OpenAI chat schema works. The provider is skipped when `OPENAI_COMPATIBLE_API_KEY`

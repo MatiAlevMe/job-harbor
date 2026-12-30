@@ -35,12 +35,17 @@ SOURCE_ORDER = [
     "jooble",
     "linkedin",
     "chiletrabajos",
+    "bne",
+    "computrabajo",
     "ats",
 ]
 
-# Chiletrabajos is general-purpose and opt-in: enabling it by default would
-# change the behavior of existing checkouts.
-DEFAULT_ENABLED = [name for name in SOURCE_ORDER if name != "chiletrabajos"]
+# General-purpose Chilean boards and BNE are opt-in: enabling any of them by
+# default would change the behavior of existing checkouts, and they need
+# explicit queries.
+OPT_IN_SOURCES = ("chiletrabajos", "bne", "computrabajo")
+
+DEFAULT_ENABLED = [name for name in SOURCE_ORDER if name not in OPT_IN_SOURCES]
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "preferences": {
@@ -61,6 +66,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "chiletrabajos": {
             "queries": [],
             "region": None,
+        },
+        "bne": {
+            "queries": [],
+            "region": None,
+        },
+        "computrabajo": {
+            "queries": [],
         },
     },
 }
@@ -92,17 +104,24 @@ def _validate_sources(config: dict) -> None:
         raise ValueError(
             "Fuentes desconocidas en config: " + ", ".join(str(name) for name in unknown)
         )
-    for name in ("linkedin", "jooble", "chiletrabajos"):
+    for name in ("linkedin", "jooble", *OPT_IN_SOURCES):
         options = sources.get(name) or {}
+        if not isinstance(options, dict):
+            raise ValueError(f"sources.{name} debe ser un mapa")
         queries = options.get("queries")
         if queries is not None and not isinstance(queries, list):
             raise ValueError(f"sources.{name}.queries debe ser una lista")
-    if "chiletrabajos" in enabled:
-        queries = (sources.get("chiletrabajos") or {}).get("queries") or []
+    for name in OPT_IN_SOURCES:
+        if name not in enabled:
+            continue
+        queries = (sources.get(name) or {}).get("queries") or []
         if not queries:
             raise ValueError(
-                "sources.chiletrabajos requiere al menos una query cuando está habilitada"
+                f"sources.{name} requiere al menos una query cuando está habilitada"
             )
+    region = (sources.get("bne") or {}).get("region")
+    if region is not None and not isinstance(region, int):
+        raise ValueError("sources.bne.region debe ser un entero")
 
 
 def ensure_config() -> Path:

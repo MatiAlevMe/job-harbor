@@ -70,6 +70,8 @@ python -m job_harbor run
 | `remoteok` / `remotive` / `himalayas` | Global remoto |
 | `jooble` | Multi-país (API) |
 | `chiletrabajos` | Chile general (opt-in, requiere queries y región) |
+| `bne` | Chile general (API JSON de BNE, opt-in, requiere queries y región) |
+| `computrabajo` | Chile general (HTML, opt-in, requiere queries) |
 | `ats` | Greenhouse, Lever, Ashby, Workable y Teamtailor (registro privado de empresas) |
 
 ## Motor LLM
