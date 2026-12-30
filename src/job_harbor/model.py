@@ -21,6 +21,7 @@ class Profile:
     skill_vocabulary: list[str] = field(default_factory=list)
     empty_skill_score: float = 50.0
     require_skill_match: bool = False
+    mention_policy: dict = field(default_factory=dict)
     location_policy: dict = field(default_factory=dict)
     profile_hash: str = ""
 

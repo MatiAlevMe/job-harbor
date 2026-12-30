@@ -174,6 +174,28 @@ class YamlProfileTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_profile()
 
+    def test_mention_policy_is_loaded_and_validated(self):
+        data = dict(
+            PROFILE,
+            mention_policy={
+                "required_any": ["citología"],
+                "deferred_any": ["imagenología"],
+                "default": "defer",
+            },
+        )
+        os.environ[PROFILE_PATH_ENV] = str(self._write_profile(data))
+
+        profile = load_profile()
+
+        self.assertEqual(data["mention_policy"], profile.mention_policy)
+
+        bad = self._write_profile(
+            dict(PROFILE, mention_policy={"default": "maybe"})
+        )
+        os.environ[PROFILE_PATH_ENV] = str(bad)
+        with self.assertRaises(ValueError):
+            load_profile()
+
     def test_location_policy_is_loaded_and_validated(self):
         data = dict(
             PROFILE,

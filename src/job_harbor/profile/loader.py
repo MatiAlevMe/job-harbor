@@ -522,6 +522,24 @@ def _load_yaml_profile(path: str) -> Profile:
         raise ValueError(
             f"El campo 'require_skill_match' de {path} debe ser booleano"
         )
+    mention_policy = data.get("mention_policy")
+    if mention_policy is None:
+        mention_policy = {}
+    if not isinstance(mention_policy, dict):
+        raise ValueError(f"El campo 'mention_policy' de {path} debe ser un mapa")
+    for key in ("required_any", "deferred_any"):
+        if key in mention_policy:
+            mention_policy[key] = _string_list(
+                mention_policy[key], f"mention_policy.{key}"
+            )
+    default_mention = mention_policy.get("default")
+    if default_mention is not None and str(default_mention).lower() not in {
+        "include",
+        "defer",
+    }:
+        raise ValueError(
+            "mention_policy.default debe ser 'include' o 'defer'"
+        )
     location_policy = data.get("location_policy")
     if location_policy is None:
         location_policy = {}
@@ -553,6 +571,7 @@ def _load_yaml_profile(path: str) -> Profile:
         skill_vocabulary=vocabulary or list(skills),
         empty_skill_score=empty_skill_score,
         require_skill_match=require_skill_match,
+        mention_policy=mention_policy,
         location_policy=location_policy,
         profile_hash=hashlib.sha256(raw_bytes).hexdigest(),
     )

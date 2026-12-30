@@ -650,10 +650,10 @@ def cli():
         "--llm",
         nargs="?",
         const="auto",
-        choices=["auto", "gemini", "opencode", "ollama", "none"],
+        choices=["auto", "gemini", "openai", "opencode", "ollama", "none"],
         help=(
-            "Usar LLM para matching semántico: auto (Gemini -> OpenCode -> "
-            "Ollama), gemini, opencode, ollama o none"
+            "Usar LLM para matching semántico: auto (Gemini -> OpenAI-compatible -> "
+            "OpenCode -> Ollama), gemini, openai, opencode, ollama o none"
         ),
     )
 

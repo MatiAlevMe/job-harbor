@@ -16,6 +16,7 @@ from .chain import ChainStats, LLMChain
 from .gemini import GeminiProvider
 from .ollama import OllamaProvider
 from .opencode_go import OpenCodeGoProvider
+from .openai_compatible import OpenAICompatibleProvider
 
 DEFAULT_GEMINI_MODELS = [
     "gemini-3.5-flash-lite",
@@ -23,6 +24,9 @@ DEFAULT_GEMINI_MODELS = [
 ]
 DEFAULT_OPENCODE_MODELS = [
     "mimo-v2.6-flash",
+]
+DEFAULT_OPENAI_MODELS = [
+    "openai/gpt-oss-120b",
 ]
 DEFAULT_OLLAMA_MODELS = ["phi4-mini"]
 
@@ -44,6 +48,10 @@ def _gemini_models() -> list[str]:
     return list(DEFAULT_GEMINI_MODELS)
 
 
+def _openai_models() -> list[str]:
+    return _split_env("OPENAI_COMPATIBLE_MODELS") or list(DEFAULT_OPENAI_MODELS)
+
+
 def _opencode_models() -> list[str]:
     return _split_env("OPENCODE_GO_MODELS") or list(DEFAULT_OPENCODE_MODELS)
 
@@ -60,6 +68,8 @@ def build_chain(
 
     if mode in {"auto", "gemini"}:
         providers.append(GeminiProvider(_gemini_models()))
+    if mode in {"auto", "openai"}:
+        providers.append(OpenAICompatibleProvider(_openai_models()))
     if mode in {"auto", "opencode"}:
         providers.append(
             OpenCodeGoProvider(_opencode_models(), session_id=session_id)
@@ -71,7 +81,7 @@ def build_chain(
         return LLMChain([])
     if not providers:
         raise ValueError(
-            "Backend LLM desconocido. Usa auto, gemini, opencode, ollama o none."
+            "Backend LLM desconocido. Usa auto, gemini, openai, opencode, ollama o none."
         )
 
     return LLMChain(providers, max_calls=env_int("LLM_MAX_CALLS", 60))
@@ -86,6 +96,7 @@ __all__ = [
     "parse_json_response",
     "GeminiProvider",
     "OpenCodeGoProvider",
+    "OpenAICompatibleProvider",
     "OllamaProvider",
     "build_chain",
 ]

@@ -10,6 +10,7 @@ from typing import Optional
 from ..model import Job, Profile
 from .eligibility import Eligibility, assess_eligibility
 from .experience import experience_cap
+from .mentions import assess_mention
 from .skills import SkillAssessment, assess_skills, requirements_text
 
 SENIOR_PATTERNS = [
@@ -220,7 +221,15 @@ class KeywordMatcher:
     def evaluate(self, job: Job) -> ScoreBreakdown:
         eligibility: Eligibility = assess_eligibility(job, self.profile)
         skills: SkillAssessment = assess_skills(job, self.profile)
-        if self.profile.require_skill_match and skills.offer_total == 0:
+        mention = assess_mention(job, self.profile)
+        if mention.deferred:
+            eligibility = replace(
+                eligibility,
+                eligible=False,
+                reason=mention.reason,
+                modality_score=0,
+            )
+        elif self.profile.require_skill_match and skills.offer_total == 0:
             eligibility = replace(
                 eligibility,
                 eligible=False,

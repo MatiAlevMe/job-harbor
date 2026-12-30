@@ -74,6 +74,13 @@ cp .env.example .env
 | `JOB_HARBOR_ENGINE_SHA` | No | Engine commit recorded in `runs.engine_sha`; the workflow sets it from the `job-harbor` checkout |
 | `OLLAMA_BASE_URL` | No | Ollama endpoint (default: `http://localhost:11434`) |
 | `OLLAMA_MODEL` | No | Ollama model name (default: `phi4-mini`) |
+| `OPENAI_COMPATIBLE_API_KEY` | No | Bearer token for a generic OpenAI-compatible service |
+| `OPENAI_COMPATIBLE_BASE_URL` | No | Base URL, for example `https://api.groq.com/openai/v1` |
+| `OPENAI_COMPATIBLE_MODELS` | No | Ordered model list (default: `openai/gpt-oss-120b`) |
+| `OPENAI_COMPATIBLE_PATH` | No | Chat path appended to the base URL (default: `/chat/completions`) |
+| `OPENAI_COMPATIBLE_RATE_SECONDS` | No | Pause between calls per host (default: `20`; Groq needs it for TPM) |
+| `OPENAI_COMPATIBLE_TIMEOUT_SECONDS` | No | HTTP timeout (default: `60`) |
+| `OPENAI_COMPATIBLE_RETRY_ATTEMPTS` | No | Retries per call (default: `2`) |
 
 *\*Required only for the corresponding LLM provider. With `--llm auto`, the
 chain tries Gemini, then OpenCode Go, then Ollama.*
@@ -108,6 +115,17 @@ evidence: [Citología: 250 a 450 láminas diarias]
   offer. Lower it for niche profiles so unrelated offers fall below the threshold.
 - `require_skill_match` (default `false`) marks an offer as ineligible when it contains no vocabulary
   term at all. Use it for niche profiles that cannot afford unrelated offers in the digest.
+- `mention_policy` filters by professional mention:
+
+```yaml
+mention_policy:
+  required_any: [morfofisiopatología, citodiagnóstico, citología, histotecnología]
+  deferred_any: [imagenología, física médica, oftalmología, bioanálisis, radioterapia]
+  default: defer        # include|defer when no mention is stated
+```
+
+An explicit required mention wins over a deferred one. A deferred mention makes the offer ineligible
+with its reason recorded in the database, so it stays auditable outside the digest.
 - `location_policy` replaces the hardcoded location rules for this profile:
 
 ```yaml
@@ -196,6 +214,22 @@ sources:
     queries: [tecnólogo médico, citología, vendedora]
     region: 1014
 ```
+
+## Generic OpenAI-compatible provider (Groq)
+
+Any service with the OpenAI chat schema works. The provider is skipped when `OPENAI_COMPATIBLE_API_KEY`
+or `OPENAI_COMPATIBLE_BASE_URL` is missing, so it can be enabled per repository with secrets.
+
+```bash
+OPENAI_COMPATIBLE_BASE_URL=https://api.groq.com/openai/v1
+OPENAI_COMPATIBLE_MODELS=openai/gpt-oss-120b
+OPENAI_COMPATIBLE_API_KEY=<key>
+OPENAI_COMPATIBLE_RATE_SECONDS=20
+```
+
+Groq's free tier allows 100 requests per day but only 8K tokens per minute, so a run of 20 offers needs
+spacing. With `--llm auto` the chain is Gemini, then this provider, then OpenCode Go, then Ollama; each
+one is skipped when it has no key or is unreachable.
 
 ## Direct ATS sources
 
