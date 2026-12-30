@@ -140,6 +140,22 @@ class RunConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_config(path)
 
+    def test_chiletrabajos_region_must_be_an_integer(self):
+        path = self._write(
+            {
+                "sources": {
+                    "enabled": ["chiletrabajos"],
+                    "chiletrabajos": {
+                        "queries": ["vendedor"],
+                        "region": "valparaiso",
+                    },
+                }
+            }
+        )
+
+        with self.assertRaises(ValueError):
+            load_config(path)
+
     def test_computrabajo_queries_are_kept(self):
         path = self._write(
             {

@@ -156,6 +156,42 @@ class ScraperTest(unittest.TestCase):
 
         self.assertEqual(3, len(jobs))
         self.assertEqual(2, len(http.calls))
+        for _method, url, _headers in http.calls:
+            self.assertTrue(
+                url.startswith(f"{BASE_URL}/trabajo-de-"), url
+            )
+            self.assertNotIn("/_services/", url)
+            self.assertNotIn("/Ajax/", url)
+
+    def test_reports_a_query_without_usable_slug(self):
+        http = FakeHttp({})
+        scraper = ComputrabajoScraper(http=http, queries=["///"])
+
+        with self.assertRaises(RuntimeError) as context:
+            scraper.scrape()
+
+        self.assertIn("query sin slug", str(context.exception))
+        self.assertEqual([], http.calls)
+
+    def test_reports_a_page_without_cards(self):
+        http = FakeHttp({SEARCH_URL: "<html><body><div>otra cosa</div></body></html>"})
+        scraper = ComputrabajoScraper(http=http, queries=["tecnólogo médico"])
+
+        with self.assertRaises(RuntimeError) as context:
+            scraper.scrape()
+
+        self.assertIn("sin tarjetas", str(context.exception))
+
+    def test_empty_results_page_is_not_an_error(self):
+        empty = (
+            "<html><body><p class=\"fs24\">"
+            "¡Ups! Parece que no hay ofertas para el empleo que buscas."
+            "</p></body></html>"
+        )
+        http = FakeHttp({SEARCH_URL: empty})
+        scraper = ComputrabajoScraper(http=http, queries=["tecnólogo médico"])
+
+        self.assertEqual([], scraper.scrape())
 
     def test_reports_the_error_when_every_query_fails(self):
         http = FakeHttp(

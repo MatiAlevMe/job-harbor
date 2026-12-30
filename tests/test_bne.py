@@ -8,6 +8,8 @@ from job_harbor.scrapers.bne import (
     DEFAULT_REGION,
     SEARCH_URL,
     BNEScraper,
+    has_offer_list,
+    is_remote,
     parse_offer_url,
     parse_offers,
 )
@@ -62,6 +64,25 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(
             "https://www.bne.gob.cl/ofertas/900001", parse_offer_url(900001)
         )
+
+    def test_detects_a_payload_without_an_offer_list(self):
+        self.assertTrue(has_offer_list({"content": []}))
+        self.assertTrue(has_offer_list({"results": []}))
+        self.assertFalse(has_offer_list({"items": []}))
+        self.assertFalse(has_offer_list(None))
+
+    def test_remote_uses_the_structured_modality(self):
+        onsite = {
+            "nombrePuesto": "Vendedor",
+            "tipoTrabajo": {"nombre": "Presencial"},
+            "descripcion": "No es remoto ni home office.",
+        }
+        remote = {"nombrePuesto": "Vendedor", "tipoTrabajo": {"nombre": "Teletrabajo"}}
+        fallback = {"nombrePuesto": "Vendedor", "descripcion": "Trabajo remoto."}
+
+        self.assertFalse(is_remote(onsite))
+        self.assertTrue(is_remote(remote))
+        self.assertTrue(is_remote(fallback))
 
 
 class ScraperTest(unittest.TestCase):
@@ -153,6 +174,56 @@ class ScraperTest(unittest.TestCase):
         jobs = scraper.scrape(limit=10)
 
         self.assertEqual(2, len(jobs))
+
+    def test_reports_a_payload_without_an_offer_list(self):
+        http = FakeHttp([{"items": []}])
+        scraper = BNEScraper(http=http, queries=["vendedor"])
+
+        with self.assertRaises(RuntimeError) as context:
+            scraper.scrape()
+
+        self.assertIn("sin lista de ofertas", str(context.exception))
+
+    def test_treats_an_empty_offer_list_as_success(self):
+        http = FakeHttp([{"content": []}])
+        scraper = BNEScraper(http=http, queries=["vendedor"])
+
+        self.assertEqual([], scraper.scrape())
+
+    def test_caps_the_page_size_at_100(self):
+        http = FakeHttp([{"content": []}])
+        scraper = BNEScraper(http=http, queries=["vendedor"])
+
+        scraper.scrape(limit=500)
+
+        self.assertEqual({"page": 0, "size": 100}, http.calls[0][2])
+
+    def test_tolerates_missing_company_location_and_salary(self):
+        entry = {"id": 900009, "nombrePuesto": "Vendedor sin empresa"}
+        http = FakeHttp([{"content": [entry]}])
+        scraper = BNEScraper(http=http, queries=["vendedor"])
+
+        job = scraper.scrape(limit=1)[0]
+
+        self.assertEqual("Sin especificar", job.company)
+        self.assertEqual("Chile", job.location)
+        self.assertIsNone(job.salary_range)
+        self.assertIsNone(job.posted_date)
+
+    def test_reads_a_nested_salary_and_validates_the_date(self):
+        entry = {
+            "id": 900010,
+            "nombrePuesto": "Vendedor",
+            "rangoSalarial": {"nombre": "$700.000"},
+            "fechaPublicacion": "28-12-2026",
+        }
+        http = FakeHttp([{"content": [entry]}])
+        scraper = BNEScraper(http=http, queries=["vendedor"])
+
+        job = scraper.scrape(limit=1)[0]
+
+        self.assertEqual("$700.000", job.salary_range)
+        self.assertIsNone(job.posted_date)
 
 
 if __name__ == "__main__":

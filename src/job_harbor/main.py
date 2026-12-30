@@ -313,14 +313,7 @@ def cmd_run(llm: Optional[str] = None):
                     exclude_title_words=options.get("exclude_title_words"),
                 )
             )
-        elif name == "chiletrabajos":
-            scrapers.append(
-                factory(
-                    queries=options.get("queries"),
-                    region=options.get("region"),
-                )
-            )
-        elif name == "bne":
+        elif name in ("chiletrabajos", "bne"):
             scrapers.append(
                 factory(
                     queries=options.get("queries"),

@@ -119,9 +119,10 @@ def _validate_sources(config: dict) -> None:
             raise ValueError(
                 f"sources.{name} requiere al menos una query cuando está habilitada"
             )
-    region = (sources.get("bne") or {}).get("region")
-    if region is not None and not isinstance(region, int):
-        raise ValueError("sources.bne.region debe ser un entero")
+    for name in ("chiletrabajos", "bne"):
+        region = (sources.get(name) or {}).get("region")
+        if region is not None and not isinstance(region, int):
+            raise ValueError(f"sources.{name}.region debe ser un entero")
 
 
 def ensure_config() -> Path:

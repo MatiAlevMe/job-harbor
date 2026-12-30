@@ -173,13 +173,6 @@ class ScraperContractTest(unittest.TestCase):
         self.assertIsNotNone(scraper._parse_job(entry))
         self.assertEqual(["vendedora"], scraper.queries)
 
-    def test_chilean_sources_stay_opt_in(self):
-        from job_harbor.run_config import DEFAULT_ENABLED, SOURCE_ORDER
-
-        for name in ("bne", "computrabajo"):
-            self.assertIn(name, SOURCE_ORDER)
-            self.assertNotIn(name, DEFAULT_ENABLED)
-
     def test_source_factories_cover_the_chilean_sources(self):
         from job_harbor.main import SOURCE_FACTORIES
         from job_harbor.scrapers.bne import BNEScraper

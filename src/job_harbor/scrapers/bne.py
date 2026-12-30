@@ -7,6 +7,7 @@ nested objects defensively. Queries and the region id come from the runtime
 config; the source is opt-in.
 """
 
+import datetime
 from typing import Optional
 
 from .base import Scraper
@@ -64,16 +65,43 @@ def parse_offer_url(offer_id) -> str:
     return OFFER_URL.format(id=offer_id)
 
 
+def has_offer_list(data) -> bool:
+    """Tell a changed payload apart from a legitimately empty page."""
+    if not isinstance(data, dict):
+        return False
+    return any(
+        isinstance(data.get(key), list)
+        for key in ("content", "ofertas", "results")
+    )
+
+
+def _iso_date(value) -> Optional[str]:
+    text = _text(value)[:10]
+    if not text:
+        return None
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
+
+
 def is_remote(entry: dict) -> bool:
-    haystack = " ".join(
+    modality = " ".join(
         [
             _nested(entry, "tipoTrabajo", "nombre"),
             _nested(entry, "jornadaLaboral", "nombre"),
-            _text(entry.get("nombrePuesto")),
-            _text(entry.get("descripcion")),
         ]
     ).lower()
-    return any(word in haystack for word in REMOTE_WORDS)
+    title = _text(entry.get("nombrePuesto")).lower()
+    if any(word in title or word in modality for word in REMOTE_WORDS):
+        return True
+    if modality.strip():
+        # The structured modality is authoritative: a description that merely
+        # mentions remote work does not turn an onsite offer into a remote one.
+        return False
+    description = _text(entry.get("descripcion")).lower()
+    return any(word in description for word in REMOTE_WORDS)
 
 
 def parse_offers(data) -> list[dict]:
@@ -126,7 +154,11 @@ class BNEScraper(Scraper):
                 continue
 
             collected = 0
-            for entry in parse_offers(data):
+            entries = parse_offers(data)
+            if not entries and not has_offer_list(data):
+                errors.append("respuesta sin lista de ofertas")
+                continue
+            for entry in entries:
                 if collected >= per_query or len(jobs) >= limit:
                     break
                 job = self._parse_offer(entry)
@@ -160,7 +192,7 @@ class BNEScraper(Scraper):
 
         description = " ".join(_text(entry.get("descripcion")).split())
 
-        posted_date = _text(entry.get("fechaPublicacion"))[:10] or None
+        posted_date = _iso_date(entry.get("fechaPublicacion"))
 
         return Job(
             title=title,

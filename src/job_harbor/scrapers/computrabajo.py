@@ -19,8 +19,8 @@ from .base import Scraper
 from ..model import Job
 
 BASE_URL = "https://cl.computrabajo.com"
-DEFAULT_REGION = "valparaiso"
-SEARCH_URL = f"{BASE_URL}/trabajo-de-{{keyword}}-en-{DEFAULT_REGION}"
+REGION_SLUG = "valparaiso"
+SEARCH_PATH = "/trabajo-de-{keyword}-en-" + REGION_SLUG
 
 HEADERS = {
     "User-Agent": (
@@ -35,6 +35,12 @@ RELATIVE_DATE_RE = re.compile(
     r"hace\s+(\d+)\s+(minuto|hora|d[ií]a|semana|mes)", re.IGNORECASE
 )
 REMOTE_WORDS = ("remoto", "remota", "teletrabajo", "home office")
+NO_RESULTS_MARKER = "no hay ofertas"
+
+
+def has_no_results(soup: BeautifulSoup) -> bool:
+    """Recognize the board's empty-results page instead of a markup change."""
+    return NO_RESULTS_MARKER in soup.get_text(" ", strip=True).lower()
 
 
 def slugify(keyword: str) -> str:
@@ -97,18 +103,23 @@ class ComputrabajoScraper(Scraper):
                 break
             slug = slugify(keyword)
             if not slug:
+                errors.append(f"query sin slug: {keyword}")
                 continue
+            url = f"{BASE_URL}{SEARCH_PATH.format(keyword=slug)}"
             try:
-                response = self.http.request(
-                    "GET", SEARCH_URL.format(keyword=slug), headers=HEADERS
-                )
+                response = self.http.request("GET", url, headers=HEADERS)
             except Exception as exc:  # noqa: BLE001 - source errors are reported by the caller
                 errors.append(str(exc)[:160])
                 continue
 
             soup = BeautifulSoup(response.text, "html.parser")
+            cards = soup.select("article.box_offer")
+            if not cards and not has_no_results(soup):
+                errors.append(f"sin tarjetas para '{keyword}'")
+                continue
+
             collected = 0
-            for card in soup.select("article.box_offer"):
+            for card in cards:
                 if collected >= per_query or len(jobs) >= limit:
                     break
                 job = self._parse_card(card)
