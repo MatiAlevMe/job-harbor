@@ -57,6 +57,7 @@ class JoobleScraper(Scraper):
         queries = [query] if query else self.queries
         per_query = max(3, limit // len(queries) + 1) if not query else limit
 
+        errors: list[str] = []
         for q in queries:
             if len(jobs) >= limit:
                 break
@@ -81,9 +82,14 @@ class JoobleScraper(Scraper):
                         jobs.append(job)
                         collected += 1
 
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - source errors are reported by the caller
+                errors.append(str(exc)[:160])
                 continue
 
+        if not jobs and errors:
+            raise RuntimeError(
+                "Jooble no devolvió ofertas: " + "; ".join(errors[:2])
+            )
         return jobs
 
     def _parse_job(self, entry: dict) -> Optional[Job]:
