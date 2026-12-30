@@ -37,13 +37,14 @@ SOURCE_ORDER = [
     "chiletrabajos",
     "bne",
     "computrabajo",
+    "empleos_publicos",
     "ats",
 ]
 
-# General-purpose Chilean boards and BNE are opt-in: enabling any of them by
-# default would change the behavior of existing checkouts, and they need
-# explicit queries.
-OPT_IN_SOURCES = ("chiletrabajos", "bne", "computrabajo")
+# General-purpose Chilean boards, BNE and Empleos Públicos are opt-in: enabling
+# any of them by default would change the behavior of existing checkouts, and
+# they need explicit queries.
+OPT_IN_SOURCES = ("chiletrabajos", "bne", "computrabajo", "empleos_publicos")
 
 DEFAULT_ENABLED = [name for name in SOURCE_ORDER if name not in OPT_IN_SOURCES]
 
@@ -73,6 +74,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         },
         "computrabajo": {
             "queries": [],
+        },
+        "empleos_publicos": {
+            "queries": [],
+            "region": None,
         },
     },
 }
@@ -123,6 +128,9 @@ def _validate_sources(config: dict) -> None:
         region = (sources.get(name) or {}).get("region")
         if region is not None and not isinstance(region, int):
             raise ValueError(f"sources.{name}.region debe ser un entero")
+    region = (sources.get("empleos_publicos") or {}).get("region")
+    if region is not None and not isinstance(region, str):
+        raise ValueError("sources.empleos_publicos.region debe ser un texto")
 
 
 def ensure_config() -> Path:

@@ -17,7 +17,7 @@ from rich.markdown import Markdown
 
 from .model import Job
 from .profile import load_profile
-from .scrapers import RemoteOKScraper, HimalayasScraper, RemotiveScraper, GetOnBoardScraper, VacantesDigitalesScraper, JoobleScraper, LinkedInScraper, ChiletrabajosScraper, BNEScraper, ComputrabajoScraper
+from .scrapers import RemoteOKScraper, HimalayasScraper, RemotiveScraper, GetOnBoardScraper, VacantesDigitalesScraper, JoobleScraper, LinkedInScraper, ChiletrabajosScraper, BNEScraper, ComputrabajoScraper, EmpleosPublicosScraper
 from .scrapers.ats import ATSScraper, CompanyRegistryError, load_companies
 from .matcher import (
     KeywordMatcher,
@@ -54,6 +54,7 @@ SOURCE_FACTORIES = {
     "chiletrabajos": ChiletrabajosScraper,
     "bne": BNEScraper,
     "computrabajo": ComputrabajoScraper,
+    "empleos_publicos": EmpleosPublicosScraper,
 }
 
 DOTENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
@@ -322,6 +323,13 @@ def cmd_run(llm: Optional[str] = None):
             )
         elif name == "computrabajo":
             scrapers.append(factory(queries=options.get("queries")))
+        elif name == "empleos_publicos":
+            scrapers.append(
+                factory(
+                    queries=options.get("queries"),
+                    region=options.get("region"),
+                )
+            )
         else:
             scrapers.append(factory())
 

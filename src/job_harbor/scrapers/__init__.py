@@ -9,6 +9,7 @@ from .linkedin import LinkedInScraper
 from .chiletrabajos import ChiletrabajosScraper
 from .bne import BNEScraper
 from .computrabajo import ComputrabajoScraper
+from .empleos_publicos import EmpleosPublicosScraper
 
 __all__ = [
     "Scraper",
@@ -22,4 +23,5 @@ __all__ = [
     "ChiletrabajosScraper",
     "BNEScraper",
     "ComputrabajoScraper",
+    "EmpleosPublicosScraper",
 ]

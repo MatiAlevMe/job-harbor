@@ -72,6 +72,7 @@ python -m job_harbor run
 | `chiletrabajos` | Chile general (opt-in, requiere queries y región) |
 | `bne` | Chile general (API JSON de BNE, opt-in, requiere queries; región opcional, 375) |
 | `computrabajo` | Valparaíso (HTML, opt-in, requiere queries) |
+| `empleos_publicos` | Valparaíso, sector público (CSV oficial del Servicio Civil + ficha de `/pub/`, opt-in, requiere queries; región opcional) |
 | `ats` | Greenhouse, Lever, Ashby, Workable y Teamtailor (registro privado de empresas) |
 
 ## Motor LLM
