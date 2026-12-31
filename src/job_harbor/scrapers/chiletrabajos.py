@@ -3,9 +3,15 @@
 The board returns 30 cards per search page and exposes the full description on
 the job detail page. Queries and the optional region code come from the
 runtime config; the source is disabled unless a config enables it.
+
+When a query has no offers of its own, the board answers with its default
+regional listing instead of an empty page. A page whose card titles never
+mention the query is therefore not a result page, and the scraper discards it
+so that fallback listing does not fill the pool.
 """
 
 import re
+import unicodedata
 from typing import Optional
 from urllib.parse import urljoin
 
@@ -47,6 +53,12 @@ MONTHS = {
 DATE_RE = re.compile(
     r"(\d{1,2})\s+de\s+([A-Za-zÁÉÍÓÚáéíóúñ]+)\s+de\s+(\d{4})"
 )
+
+
+def _fold(text: str) -> str:
+    """Lowercase and strip accents so ``tecnólogo`` matches ``tecnologo``."""
+    normalized = unicodedata.normalize("NFKD", text or "")
+    return normalized.encode("ascii", "ignore").decode().lower()
 
 
 def parse_date(text: str) -> Optional[str]:
@@ -95,6 +107,9 @@ class ChiletrabajosScraper(Scraper):
                 continue
 
             soup = BeautifulSoup(response.text, "html.parser")
+            if not self._answers_query(soup, keyword):
+                continue
+
             collected = 0
             for card in soup.select("div.job-item"):
                 if collected >= per_query or len(jobs) >= limit:
@@ -108,6 +123,24 @@ class ChiletrabajosScraper(Scraper):
 
         self._enrich_descriptions(jobs)
         return jobs[:limit]
+
+    def _answers_query(self, soup, keyword: str) -> bool:
+        """Return whether the page really belongs to ``keyword``.
+
+        A page with no card whose title mentions any meaningful word of the
+        query is the board's default listing, not a result for that query.
+        """
+        tokens = [token for token in _fold(keyword).split() if len(token) > 2]
+        if not tokens:
+            return True
+        for card in soup.select("div.job-item"):
+            title = card.select_one("h2.title a")
+            if title is None:
+                continue
+            folded = _fold(title.get_text(" ", strip=True))
+            if any(token in folded for token in tokens):
+                return True
+        return False
 
     def _parse_card(self, card) -> Optional[Job]:
         link = card.select_one("h2.title a")

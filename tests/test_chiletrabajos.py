@@ -109,6 +109,32 @@ class ScraperTest(unittest.TestCase):
         self.assertEqual([], scraper.scrape())
         self.assertEqual([], http.calls)
 
+    def test_discards_the_default_listing_when_the_query_has_no_offers(self):
+        http = FakeHttp(
+            {
+                "https://www.chiletrabajos.cl/encuentra-un-empleo": SEARCH_HTML,
+                "https://www.chiletrabajos.cl/trabajo/tecnologo-medico-3951466": DETAIL_HTML,
+            }
+        )
+        scraper = ChiletrabajosScraper(
+            http=http, queries=["histotecnología"], region=1014
+        )
+
+        jobs = scraper.scrape(limit=5)
+
+        self.assertEqual([], jobs)
+        self.assertEqual(1, len(http.calls))
+
+    def test_keeps_the_page_when_a_title_mentions_the_query(self):
+        http = FakeHttp(
+            {"https://www.chiletrabajos.cl/encuentra-un-empleo": SEARCH_HTML}
+        )
+        scraper = ChiletrabajosScraper(http=http, queries=["tecnologo"])
+
+        jobs = scraper.scrape(limit=5)
+
+        self.assertEqual(2, len(jobs))
+
     def test_respects_the_limit(self):
         http = FakeHttp(
             {"https://www.chiletrabajos.cl/encuentra-un-empleo": SEARCH_HTML}
