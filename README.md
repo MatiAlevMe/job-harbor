@@ -69,7 +69,7 @@ python -m job_harbor run
 | `vacantesdigitales` | LATAM (API JSON) |
 | `remoteok` / `remotive` / `himalayas` | Global remoto |
 | `jooble` | Multi-país (API) |
-| `chiletrabajos` | Chile general (opt-in, requiere queries y región) |
+| `chiletrabajos` | Chile general (opt-in, requiere queries y región; `title_keywords` opcional filtra títulos) |
 | `bne` | Chile general (API JSON de BNE, opt-in, requiere queries; región opcional, 375) |
 | `computrabajo` | Valparaíso (HTML, opt-in, requiere queries) |
 | `empleos_publicos` | Valparaíso, sector público (CSV oficial del Servicio Civil + ficha de `/pub/`, opt-in, requiere queries; región opcional) |

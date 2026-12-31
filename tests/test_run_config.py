@@ -191,6 +191,41 @@ class RunConfigTest(unittest.TestCase):
         self.assertEqual(["vendedora"], config["sources"]["chiletrabajos"]["queries"])
         self.assertEqual(1014, config["sources"]["chiletrabajos"]["region"])
 
+    def test_chiletrabajos_title_keywords_are_kept(self):
+        path = self._write(
+            {
+                "sources": {
+                    "enabled": ["chiletrabajos"],
+                    "chiletrabajos": {
+                        "queries": ["tecnólogo médico"],
+                        "title_keywords": ["tecnólogo", "citodiagnóstico"],
+                    },
+                }
+            }
+        )
+        config = load_config(path)
+
+        self.assertEqual(
+            ["tecnólogo", "citodiagnóstico"],
+            config["sources"]["chiletrabajos"]["title_keywords"],
+        )
+
+    def test_chiletrabajos_title_keywords_must_be_a_list(self):
+        path = self._write(
+            {
+                "sources": {
+                    "enabled": ["chiletrabajos"],
+                    "chiletrabajos": {
+                        "queries": ["tecnólogo médico"],
+                        "title_keywords": "tecnólogo",
+                    },
+                }
+            }
+        )
+
+        with self.assertRaises(ValueError):
+            load_config(path)
+
     def test_missing_env_path_fails_loudly(self):
         os.environ[CONFIG_PATH_ENV] = str(self.dir / "nope.yaml")
 

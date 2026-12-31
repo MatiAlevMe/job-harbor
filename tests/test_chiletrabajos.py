@@ -40,6 +40,33 @@ SEARCH_HTML = """
 </body></html>
 """
 
+ADJACENT_HTML = """
+<html><body>
+<div class="job-item with-thumb no-hover ">
+  <div class="col-sm-12 px-0">
+    <h2 class="title overflow-hidden">
+      <a href="/trabajo/secretaria-laboratorio-clinico-3956111">Secretaria Laboratorio Clínico</a>
+    </h2>
+    <h3 class="meta">Laboratorio, <a href="/ciudad/vina-del-mar.html">Viña del Mar</a></h3>
+  </div>
+  <div class="col-sm-12 px-0 mt-2">
+    <p class="description">Recepción de pacientes y agenda.</p>
+  </div>
+</div>
+<div class="job-item with-thumb no-hover ">
+  <div class="col-sm-12 px-0">
+    <h2 class="title overflow-hidden">
+      <a href="/trabajo/tecnologo-medico-laboratorio-3956112">TECNOLOGO MÉDICO LABORATORIO</a>
+    </h2>
+    <h3 class="meta">Laboratorio, <a href="/ciudad/valparaiso.html">Valparaíso</a></h3>
+  </div>
+  <div class="col-sm-12 px-0 mt-2">
+    <p class="description">Mención en citodiagnóstico.</p>
+  </div>
+</div>
+</body></html>
+"""
+
 DETAIL_HTML = """
 <html><body>
 <div class="job-item no-hover with-thumb pb-2 detalle">
@@ -144,6 +171,31 @@ class ScraperTest(unittest.TestCase):
         jobs = scraper.scrape(limit=1)
 
         self.assertEqual(1, len(jobs))
+
+    def test_title_keywords_drop_adjacent_cards(self):
+        http = FakeHttp(
+            {"https://www.chiletrabajos.cl/encuentra-un-empleo": ADJACENT_HTML}
+        )
+        scraper = ChiletrabajosScraper(
+            http=http,
+            queries=["laboratorio clínico"],
+            title_keywords=["tecnólogo"],
+        )
+
+        jobs = scraper.scrape(limit=5)
+
+        self.assertEqual(1, len(jobs))
+        self.assertIn("TECNOLOGO", jobs[0].title)
+
+    def test_without_title_keywords_keeps_every_card(self):
+        http = FakeHttp(
+            {"https://www.chiletrabajos.cl/encuentra-un-empleo": ADJACENT_HTML}
+        )
+        scraper = ChiletrabajosScraper(http=http, queries=["laboratorio clínico"])
+
+        jobs = scraper.scrape(limit=5)
+
+        self.assertEqual(2, len(jobs))
 
 
 if __name__ == "__main__":

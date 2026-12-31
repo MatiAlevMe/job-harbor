@@ -128,6 +128,9 @@ def _validate_sources(config: dict) -> None:
         region = (sources.get(name) or {}).get("region")
         if region is not None and not isinstance(region, int):
             raise ValueError(f"sources.{name}.region debe ser un entero")
+    title_keywords = (sources.get("chiletrabajos") or {}).get("title_keywords")
+    if title_keywords is not None and not isinstance(title_keywords, list):
+        raise ValueError("sources.chiletrabajos.title_keywords debe ser una lista")
     region = (sources.get("empleos_publicos") or {}).get("region")
     if region is not None and not isinstance(region, str):
         raise ValueError("sources.empleos_publicos.region debe ser un texto")

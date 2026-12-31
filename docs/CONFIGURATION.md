@@ -207,12 +207,17 @@ preferences:
 least one query. `region` is the board's numeric region code (`1014` is Valparaíso). The scraper
 fetches the first few detail pages to replace the search snippet with the full description.
 
+`title_keywords` is optional and keeps only the cards whose title mentions one of the terms, accent
+insensitive. It exists because a broad query such as `laboratorio clínico` also returns secretaries,
+nursing assistants and sales roles; without the key every card of an accepted page is kept.
+
 ```yaml
 sources:
   enabled: [chiletrabajos]
   chiletrabajos:
     queries: [tecnólogo médico, citología, vendedora]
     region: 1014
+    title_keywords: [tecnólogo, citodiagnóstico, histotecnología]
 ```
 
 `bne` and `computrabajo` are also opt-in and also require at least one query. They add two more

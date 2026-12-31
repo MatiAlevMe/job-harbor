@@ -8,6 +8,11 @@ When a query has no offers of its own, the board answers with its default
 regional listing instead of an empty page. A page whose card titles never
 mention the query is therefore not a result page, and the scraper discards it
 so that fallback listing does not fill the pool.
+
+Adjacent roles are a second source of noise: a broad query such as
+``laboratorio clínico`` also returns secretaries, nursing assistants and sales
+roles. ``title_keywords`` keeps only the cards whose title mentions one of the
+declared terms; without the key the scraper keeps every card, as before.
 """
 
 import re
@@ -79,10 +84,12 @@ class ChiletrabajosScraper(Scraper):
         http=None,
         queries: Optional[list[str]] = None,
         region: Optional[int] = None,
+        title_keywords: Optional[list[str]] = None,
     ):
         super().__init__(headless=headless, http=http)
         self.queries = [str(query) for query in (queries or [])]
         self.region = int(region) if region else None
+        self.title_keywords = [str(keyword) for keyword in (title_keywords or [])]
 
     def scrape(self, query: Optional[str] = None, limit: int = 20) -> list[Job]:
         queries = [query] if query else self.queries
@@ -117,12 +124,25 @@ class ChiletrabajosScraper(Scraper):
                 job = self._parse_card(card)
                 if job is None or job.url in seen_urls:
                     continue
+                if not self._matches_title(job.title):
+                    continue
                 seen_urls.add(job.url)
                 jobs.append(job)
                 collected += 1
 
         self._enrich_descriptions(jobs)
         return jobs[:limit]
+
+    def _matches_title(self, title: str) -> bool:
+        """Return whether ``title`` mentions one of the configured keywords.
+
+        Empty ``title_keywords`` keeps every card, so a config that does not
+        declare the key behaves as before.
+        """
+        if not self.title_keywords:
+            return True
+        folded = _fold(title)
+        return any(_fold(keyword) in folded for keyword in self.title_keywords)
 
     def _answers_query(self, soup, keyword: str) -> bool:
         """Return whether the page really belongs to ``keyword``.
